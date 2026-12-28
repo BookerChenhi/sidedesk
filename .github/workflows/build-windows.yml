@@ -1,0 +1,87 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri Windows binary & NSIS installer
+        run: npx tauri build
+
+      - name: Package Portable ZIP (double-click ready)
+        shell: pwsh
+        run: |
+          $portableDir = "release-portable/SideDesk-Portable"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item "src-tauri/target/release/sidedesk.exe" "$portableDir/SideDesk.exe"
+          New-Item -ItemType File -Force -Path "$portableDir/portable.flag" | Out-Null
+          @"
+          SideDesk 侧边桌面工具（Windows 便携版）
+          ==========================================
+          1. 直接双击 SideDesk.exe 即可运行，无需安装任何运行环境。
+          2. 便携模式下，所有数据与截图保存在同级 data/ 文件夹中，可整体拷贝或放 U 盘带走。
+          3. 默认固定置顶停靠在屏幕右侧，点击任意竖排彩色标签展开，再点一次当前标签或按 Alt+Q 收起。
+          4. 在设置中支持一键导出/恢复完整 ZIP 备份、切换 6 组护眼背景配色、自定义背景色与开机自启。
+          "@ | Set-Content -Encoding UTF8 "$portableDir/使用说明.txt"
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "release-portable/SideDesk-Portable-Windows-x64.zip" -Force
+
+      - name: Collect release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          Copy-Item "release-portable/SideDesk-Portable-Windows-x64.zip" "release-out/"
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Copy-Item -Destination "release-out/"
+          Get-ChildItem "release-out"
+
+      - name: Upload GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SideDesk-Windows-x64
+          path: release-out/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: SideDesk v1.0.0 (Windows 便携版 & 安装版)
+          body: |
+            ## SideDesk Windows 正式版下载
+
+            提供两种免环境运行方式（任选其一）：
+            - **便携版 ZIP（推荐）**：下载 `SideDesk-Portable-Windows-x64.zip`，解压后直接双击 `SideDesk.exe` 即可使用（数据保存在同级 `data/` 目录）。
+            - **安装版 EXE**：下载 `SideDesk_*_x64-setup.exe` 双击安装。
+
+            ### 核心特性
+            - 右侧固定置顶 5 色竖排标签（日历 / 待办 / 项目 / 备忘 / 快捷），悬停不误触，点击展开、再点收起，支持 `Alt + Q` 全局呼出与一键置顶开关
+            - 内置 6 组护眼背景配色（暖纸柔白 / 豆沙浅绿 / 晴雾浅蓝 / 奶杏微暖 / 烟灰微紫 / 柔炭深色）+ 自定义背景色取色器
+            - 纯本地 SQLite 存储 + 完整 ZIP 备份（含截图附件），不联网、不云同步
+          files: release-out/*
+          make_latest: true

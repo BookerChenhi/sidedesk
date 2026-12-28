@@ -1,0 +1,27 @@
+[package]
+name = "sidedesk"
+version = "1.0.0"
+description = "SideDesk — Windows 本地侧边桌面办公工具"
+authors = ["BookerChenhi"]
+edition = "2021"
+
+[lib]
+name = "sidedesk_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+chrono = "0.4"

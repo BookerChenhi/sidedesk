@@ -1,0 +1,6 @@
+[
+  { "date": "2028-01-01", "kind": "rest", "name": "元旦", "fullName": "元旦放假" },
+  { "date": "2028-01-22", "kind": "work", "name": "调休", "fullName": "春节调休上班" },
+  { "date": "2028-01-25", "kind": "rest", "name": "除夕", "fullName": "春节放假（除夕）" },
+  { "date": "2028-01-26", "kind": "rest", "name": "春节", "fullName": "春节放假" }
+]

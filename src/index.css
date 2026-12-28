@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+:root {
+  --sd-bg: #F5F4F0;
+  --sd-card: #FDFCFA;
+  --sd-card-hover: #F9F8F4;
+  --sd-dock: rgba(253, 252, 250, 0.94);
+  --sd-dock-border: rgba(226, 224, 217, 0.96);
+  --sd-border: #E6E4DD;
+  --sd-border-subtle: #EFECE6;
+  --sd-text: #2C2E33;
+  --sd-text-2: #5E626A;
+  --sd-text-3: #858992;
+  --sd-input-bg: #FDFCFA;
+  --sd-shadow: 0 14px 36px -10px rgba(44, 46, 51, 0.22), 0 2px 8px rgba(44, 46, 51, 0.08);
+  --sd-dock-shadow: 0 8px 22px -4px rgba(44, 46, 51, 0.20), 0 0 0 1px rgba(44, 46, 51, 0.07);
+
+  /* Morandi Soft Module Colors */
+  --sd-cal: #487BB8;       --sd-tint-cal: #E4EEF9;
+  --sd-todo: #4E934A;      --sd-tint-todo: #E4F3E1;
+  --sd-proj: #2D8894;      --sd-tint-proj: #DCEFF1;
+  --sd-memo: #7561AC;      --sd-tint-memo: #EBE5F8;
+  --sd-quick: #CC7E32;     --sd-tint-quick: #FAEAD6;
+
+  /* Clearly Visible Side-Dock Tab Pills (Light Mode) */
+  --sd-tab-cal-bg: #DCE9F9;   --sd-tab-cal-hover: #C8DDF6;   --sd-tab-cal-bd: #A5C3EA;   --sd-tab-cal-ink: #1F4D82;
+  --sd-tab-todo-bg: #DBF1D6;  --sd-tab-todo-hover: #C6E7BF;  --sd-tab-todo-bd: #9ED096;  --sd-tab-todo-ink: #245B21;
+  --sd-tab-proj-bg: #CFECEF;  --sd-tab-proj-hover: #B8E1E6;  --sd-tab-proj-bd: #88C9D0;  --sd-tab-proj-ink: #155761;
+  --sd-tab-memo-bg: #E6DFF7;  --sd-tab-memo-hover: #D6CBF2;  --sd-tab-memo-bd: #B6A5E0;  --sd-tab-memo-ink: #463475;
+  --sd-tab-quick-bg: #FBE4C8; --sd-tab-quick-hover: #F6D4AC; --sd-tab-quick-bd: #E5B278; --sd-tab-quick-ink: #7F460F;
+
+  /* Semantic Colors */
+  --sd-danger: #C95B5B;    --sd-tint-danger: #FBF0F0;
+  --sd-warn: #C58B3B;      --sd-tint-warn: #FAF3E6;
+  --sd-weekend: #F8F7F3;
+}
+
+.sd-dark {
+  --sd-bg: #1A1B1E;
+  --sd-card: #222429;
+  --sd-card-hover: #282B31;
+  --sd-dock: rgba(34, 36, 41, 0.94);
+  --sd-dock-border: rgba(255, 255, 255, 0.10);
+  --sd-border: #31343C;
+  --sd-border-subtle: #282B32;
+  --sd-text: #E6E5E0;
+  --sd-text-2: #A6A8B0;
+  --sd-text-3: #82858E;
+  --sd-input-bg: #1D1F24;
+  --sd-shadow: 0 18px 42px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --sd-dock-shadow: 0 10px 26px -4px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+
+  --sd-cal: #6E9ED4;       --sd-tint-cal: rgba(110, 158, 212, 0.22);
+  --sd-todo: #74B66E;      --sd-tint-todo: rgba(116, 182, 110, 0.22);
+  --sd-proj: #55B3BF;      --sd-tint-proj: rgba(85, 179, 191, 0.22);
+  --sd-memo: #A190CF;      --sd-tint-memo: rgba(161, 144, 207, 0.23);
+  --sd-quick: #DCA062;     --sd-tint-quick: rgba(220, 160, 98, 0.22);
+
+  --sd-tab-cal-bg: rgba(72, 123, 184, 0.36);   --sd-tab-cal-hover: rgba(72, 123, 184, 0.54);   --sd-tab-cal-bd: rgba(110, 158, 212, 0.52);  --sd-tab-cal-ink: #D8E8FA;
+  --sd-tab-todo-bg: rgba(78, 147, 74, 0.36);   --sd-tab-todo-hover: rgba(78, 147, 74, 0.54);   --sd-tab-todo-bd: rgba(116, 182, 110, 0.52); --sd-tab-todo-ink: #D8F2D4;
+  --sd-tab-proj-bg: rgba(45, 136, 148, 0.38);  --sd-tab-proj-hover: rgba(45, 136, 148, 0.56);  --sd-tab-proj-bd: rgba(85, 179, 191, 0.52);  --sd-tab-proj-ink: #CFEEF2;
+  --sd-tab-memo-bg: rgba(117, 97, 172, 0.38);  --sd-tab-memo-hover: rgba(117, 97, 172, 0.56);  --sd-tab-memo-bd: rgba(161, 144, 207, 0.52); --sd-tab-memo-ink: #E6DFFA;
+  --sd-tab-quick-bg: rgba(204, 126, 50, 0.36); --sd-tab-quick-hover: rgba(204, 126, 50, 0.54); --sd-tab-quick-bd: rgba(220, 160, 98, 0.52); --sd-tab-quick-ink: #FAE4C8;
+
+  --sd-danger: #D87A7A;    --sd-tint-danger: rgba(216, 122, 122, 0.16);
+  --sd-warn: #D6A258;      --sd-tint-warn: rgba(214, 162, 88, 0.16);
+  --sd-weekend: rgba(255, 255, 255, 0.025);
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  color: var(--sd-text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.sd-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sd-scroll::-webkit-scrollbar-thumb {
+  background: rgba(133, 137, 146, 0.28);
+  border-radius: 999px;
+}
+.sd-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(133, 137, 146, 0.48);
+}
+
+/* Clearly Colored Side-Dock Vertical Tabs */
+.sd-dock-tab {
+  position: relative;
+  background-color: var(--tab-bg);
+  border: 1px solid var(--tab-bd);
+  color: var(--tab-ink);
+  transition: background-color 150ms ease, box-shadow 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.sd-dock-tab:hover {
+  background-color: var(--tab-hover);
+  box-shadow: 0 3px 10px -2px rgba(44, 46, 51, 0.14);
+}
+.sd-dock-tab.active {
+  background-color: var(--tab-color);
+  border-color: var(--tab-color);
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 12px -2px rgba(44, 46, 51, 0.22);
+}
+.sd-dock-tab.active .tab-icon {
+  color: #FFFFFF !important;
+}
+.sd-dock-tab::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  background-color: var(--tab-color);
+  opacity: 0.85;
+  transition: height 160ms ease, opacity 160ms ease, background-color 160ms ease;
+}
+.sd-dock-tab:hover::after {
+  height: 26px;
+  opacity: 1;
+}
+.sd-dock-tab.active::after {
+  height: 30px;
+  opacity: 0.95;
+  background-color: rgba(255, 255, 255, 0.85);
+}
+
+/* Rich text editor content styles */
+.sd-rte {
+  user-select: text;
+  outline: none;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.sd-rte:empty::before {
+  content: attr(data-placeholder);
+  color: var(--sd-text-3);
+  pointer-events: none;
+}
+.sd-rte a {
+  color: var(--sd-cal);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sd-rte ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.sd-rte ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.sd-rte h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0.35rem 0 0.15rem;
+}
+.sd-rte img {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--sd-border);
+  margin: 6px 0;
+  cursor: zoom-in;
+  display: block;
+}
