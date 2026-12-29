@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { Plus, Trash2, MapPin, Repeat } from "lucide-react";
+import { Plus, Trash2, MapPin, Repeat, SlidersHorizontal } from "lucide-react";
 import type { CalendarEvent, HolidayItem, ProjectItem, TodoItem } from "../types";
-import { nowStr, todayStr, uid } from "../api";
+import {
+  eventMatchesDate,
+  fmtLocalDate,
+  getMondayOfDate,
+  getWeekInfo,
+  getYearWeek1Monday,
+  nowStr,
+  todayStr,
+  uid,
+} from "../api";
 import { RichTextEditor } from "../components/RichTextEditor";
 
 interface CalendarModuleProps {
@@ -10,6 +19,8 @@ interface CalendarModuleProps {
   todos: TodoItem[];
   projects: ProjectItem[];
   holidays: HolidayItem[];
+  week1Anchors: Record<string, string>;
+  onSaveWeek1Anchors: (anchors: Record<string, string>) => Promise<void>;
   onSaveEvent: (ev: CalendarEvent) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
   onToggleTodoDone: (id: string) => Promise<void>;
@@ -19,30 +30,14 @@ interface CalendarModuleProps {
   onToast: (msg: string) => void;
 }
 
-function fmtDate(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function eventMatchesDate(ev: CalendarEvent, dateStr: string): boolean {
-  if (ev.date === dateStr) return true;
-  if (ev.repeatRule === "none" || dateStr < ev.date) return false;
-  const base = new Date(ev.date + "T00:00:00");
-  const cur = new Date(dateStr + "T00:00:00");
-  if (ev.repeatRule === "daily") return true;
-  if (ev.repeatRule === "weekly") return base.getDay() === cur.getDay();
-  if (ev.repeatRule === "monthly") return base.getDate() === cur.getDate();
-  if (ev.repeatRule === "yearly")
-    return base.getMonth() === cur.getMonth() && base.getDate() === cur.getDate();
-  return false;
-}
-
 export const CalendarModule: React.FC<CalendarModuleProps> = ({
   wideMode,
   events,
   todos,
   projects,
   holidays,
+  week1Anchors,
+  onSaveWeek1Anchors,
   onSaveEvent,
   onDeleteEvent,
   onToggleTodoDone,
@@ -57,11 +52,14 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+  const [showWeekModal, setShowWeekModal] = useState(false);
+  const [calibYear, setCalibYear] = useState<number>(() => Number(today.slice(0, 4)));
+  const [calibDraft, setCalibDraft] = useState<Record<string, string>>(week1Anchors);
 
   React.useEffect(() => {
-    onBusyChange?.(Boolean(editingEvent));
+    onBusyChange?.(Boolean(editingEvent || showWeekModal));
     return () => onBusyChange?.(false);
-  }, [editingEvent, onBusyChange]);
+  }, [editingEvent, showWeekModal, onBusyChange]);
 
   const holidayMap = useMemo(() => {
     const map = new Map<string, HolidayItem>();
@@ -98,7 +96,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
     } else {
       const d = new Date(selectedDate + "T00:00:00");
       d.setDate(d.getDate() + (view === "week" ? delta * 7 : delta));
-      const next = fmtDate(d);
+      const next = fmtLocalDate(d);
       setSelectedDate(next);
       setCalYear(d.getFullYear());
       setCalMonth(d.getMonth() + 1);
@@ -142,45 +140,65 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
 
   const isExistingEvent = (id: string) => events.some((e) => e.id === id);
 
-  // Month grid cells
-  const monthCells = useMemo(() => {
+  // Month rows (6 weeks x 7 days), each row prefixed with its calibrated Week Number!
+  const monthRows = useMemo(() => {
     const first = new Date(calYear, calMonth - 1, 1);
     const offset = (first.getDay() + 6) % 7;
     const start = new Date(calYear, calMonth - 1, 1 - offset);
-    const list: { date: Date; ds: string; inMonth: boolean; isWeekend: boolean }[] = [];
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const dow = d.getDay();
-      list.push({
-        date: d,
-        ds: fmtDate(d),
-        inMonth: d.getMonth() + 1 === calMonth,
-        isWeekend: dow === 0 || dow === 6,
-      });
-    }
-    return list;
-  }, [calYear, calMonth]);
+    const rows: {
+      weekInfo: { year: number; week: number; mondayStr: string };
+      days: { date: Date; ds: string; inMonth: boolean; isWeekend: boolean }[];
+    }[] = [];
 
-  // Week days
-  const weekDays = useMemo(() => {
-    const ref = new Date(selectedDate + "T00:00:00");
-    const monOffset = (ref.getDay() + 6) % 7;
-    const mon = new Date(ref);
-    mon.setDate(ref.getDate() - monOffset);
-    const names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-    return names.map((label, idx) => {
+    for (let r = 0; r < 6; r++) {
+      const days: { date: Date; ds: string; inMonth: boolean; isWeekend: boolean }[] = [];
+      for (let c = 0; c < 7; c++) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + r * 7 + c);
+        const dow = d.getDay();
+        days.push({
+          date: d,
+          ds: fmtLocalDate(d),
+          inMonth: d.getMonth() + 1 === calMonth,
+          isWeekend: dow === 0 || dow === 6,
+        });
+      }
+      const weekInfo = getWeekInfo(days[0].ds, week1Anchors);
+      rows.push({ weekInfo, days });
+    }
+    return rows;
+  }, [calYear, calMonth, week1Anchors]);
+
+  // Workweek only: Monday to Friday (5 workdays, no Saturday/Sunday!)
+  const workWeekData = useMemo(() => {
+    const mon = getMondayOfDate(selectedDate);
+    const names = ["周一", "周二", "周三", "周四", "周五"];
+    const days = names.map((label, idx) => {
       const d = new Date(mon);
       d.setDate(mon.getDate() + idx);
-      return { label, d, ds: fmtDate(d), isWeekend: idx >= 5 };
+      return { label, d, ds: fmtLocalDate(d) };
     });
-  }, [selectedDate]);
+    const weekInfo = getWeekInfo(days[0].ds, week1Anchors);
+    return { weekInfo, days };
+  }, [selectedDate, week1Anchors]);
+
+  const openCalibrationModal = () => {
+    setCalibYear(calYear);
+    setCalibDraft({ ...week1Anchors });
+    setShowWeekModal(true);
+  };
+
+  const shiftCalibWeek1 = (deltaWeeks: number) => {
+    const curMon = getYearWeek1Monday(calibYear, calibDraft);
+    curMon.setDate(curMon.getDate() + deltaWeeks * 7);
+    setCalibDraft((prev) => ({ ...prev, [String(calibYear)]: fmtLocalDate(curMon) }));
+  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Top Toolbar */}
       <div
-        className="shrink-0 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b"
+        className="shrink-0 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b"
         style={{ borderColor: "var(--sd-border)" }}
       >
         <div
@@ -213,6 +231,20 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={openCalibrationModal}
+            title="手动矫正哪一周是当年第 1 周"
+            className="px-2 h-7 rounded-lg border text-xs flex items-center gap-1 hover:opacity-80 cursor-pointer"
+            style={{
+              background: "var(--sd-card)",
+              borderColor: "var(--sd-border)",
+              color: "var(--sd-text-2)",
+            }}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>周别</span>
+          </button>
+          <button
+            type="button"
             onClick={() => shift(-1)}
             className="w-7 h-7 rounded-lg border flex items-center justify-center text-xs hover:opacity-80 cursor-pointer"
             style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
@@ -238,7 +270,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
           <button
             type="button"
             onClick={() => openNewEvent()}
-            className="ml-1 px-2.5 h-7 rounded-lg text-xs font-medium text-white flex items-center gap-1 hover:opacity-90 cursor-pointer"
+            className="px-2.5 h-7 rounded-lg text-xs font-medium text-white flex items-center gap-1 hover:opacity-90 cursor-pointer"
             style={{ background: "var(--sd-cal)" }}
           >
             <Plus className="w-3.5 h-3.5" /> 日程
@@ -247,9 +279,9 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
       </div>
 
       {/* Main View Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-4">
+      <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-3.5">
         {view === "month" && (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="text-base font-semibold tabular">
                 {calYear} 年 {calMonth} 月
@@ -270,7 +302,15 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-medium pb-1" style={{ color: "var(--sd-text-3)" }}>
+            {/* Header Row: Week Column + Mon..Sun */}
+            <div
+              className="grid gap-1 text-center text-xs font-medium pb-1"
+              style={{
+                gridTemplateColumns: "34px repeat(7, minmax(0, 1fr))",
+                color: "var(--sd-text-3)",
+              }}
+            >
+              <span>周</span>
               <span>一</span>
               <span>二</span>
               <span>三</span>
@@ -280,119 +320,161 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
               <span style={{ color: "var(--sd-danger)" }}>日</span>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5">
-              {monthCells.map((cell) => {
-                const hol = holidayMap.get(cell.ds);
-                const { evs, tds, prjs } = getMarkers(cell.ds);
-                const isToday = cell.ds === today;
-                const isSelected = cell.ds === selectedDate;
-                return (
-                  <div
-                    key={cell.ds}
+            {/* 6 Week Rows with Week-Number Badge on the Left of Every Monday */}
+            <div className="space-y-1.5">
+              {monthRows.map((row) => (
+                <div
+                  key={row.weekInfo.mondayStr}
+                  className="grid gap-1"
+                  style={{ gridTemplateColumns: "34px repeat(7, minmax(0, 1fr))" }}
+                >
+                  <button
+                    type="button"
                     onClick={() => {
-                      setSelectedDate(cell.ds);
-                      setView("day");
+                      setSelectedDate(row.weekInfo.mondayStr);
+                      setView("week");
                     }}
-                    className="relative min-h-[70px] p-1.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between hover:opacity-95"
+                    title={`${row.weekInfo.year} 年第 ${row.weekInfo.week} 周（点击切至该周工作日视图）`}
+                    className="rounded-lg border flex flex-col items-center justify-center text-xs font-semibold tabular cursor-pointer hover:opacity-85 transition-opacity"
                     style={{
-                      background: isSelected
-                        ? "var(--sd-tint-cal)"
-                        : cell.isWeekend
-                        ? "var(--sd-weekend)"
-                        : "var(--sd-card)",
-                      borderColor: isToday ? "var(--sd-cal)" : "var(--sd-border)",
-                      opacity: cell.inMonth ? 1 : 0.45,
+                      background: "var(--sd-tint-cal)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-cal)",
                     }}
                   >
-                    <div className="flex items-start justify-between">
-                      <span
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold tabular"
-                        style={
-                          isToday
-                            ? { background: "var(--sd-cal)", color: "#fff" }
-                            : { color: "var(--sd-text)" }
-                        }
+                    <span>W{row.weekInfo.week}</span>
+                  </button>
+
+                  {row.days.map((cell) => {
+                    const hol = holidayMap.get(cell.ds);
+                    const { evs, tds, prjs } = getMarkers(cell.ds);
+                    const isToday = cell.ds === today;
+                    const isSelected = cell.ds === selectedDate;
+                    return (
+                      <div
+                        key={cell.ds}
+                        onClick={() => {
+                          setSelectedDate(cell.ds);
+                          setView("day");
+                        }}
+                        className="relative min-h-[68px] p-1.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between hover:opacity-95"
+                        style={{
+                          background: isSelected
+                            ? "var(--sd-tint-cal)"
+                            : cell.isWeekend
+                            ? "var(--sd-weekend)"
+                            : "var(--sd-card)",
+                          borderColor: isToday ? "var(--sd-cal)" : "var(--sd-border)",
+                          opacity: cell.inMonth ? 1 : 0.45,
+                        }}
                       >
-                        {cell.date.getDate()}
-                      </span>
-                      {hol && (
-                        <span
-                          title={hol.fullName}
-                          className="px-1.5 py-0.5 rounded-md text-xs font-semibold leading-none"
-                          style={{
-                            background:
-                              hol.kind === "rest" ? "var(--sd-tint-danger)" : "var(--sd-tint-warn)",
-                            color: hol.kind === "rest" ? "var(--sd-danger)" : "var(--sd-warn)",
-                          }}
-                        >
-                          {hol.kind === "rest" ? "休" : "班"}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      {hol && (
-                        <div
-                          className="text-xs truncate leading-tight"
-                          style={{
-                            color: hol.kind === "rest" ? "var(--sd-danger)" : "var(--sd-warn)",
-                          }}
-                        >
-                          {hol.name}
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                        {evs.length > 0 && (
+                        <div className="flex items-start justify-between">
                           <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ background: "var(--sd-cal)" }}
-                            title={`${evs.length} 条日程`}
-                          />
-                        )}
-                        {tds.length > 0 && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ background: "var(--sd-todo)" }}
-                            title={`${tds.length} 条待办截止`}
-                          />
-                        )}
-                        {prjs.length > 0 && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ background: "var(--sd-proj)" }}
-                            title={`${prjs.length} 个项目节点`}
-                          />
-                        )}
-                        {wideMode && evs[0] && (
-                          <span
-                            className="text-xs truncate max-w-[92px]"
-                            style={{ color: "var(--sd-text-2)" }}
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold tabular"
+                            style={
+                              isToday
+                                ? { background: "var(--sd-cal)", color: "#fff" }
+                                : { color: "var(--sd-text)" }
+                            }
                           >
-                            {evs[0].title}
+                            {cell.date.getDate()}
                           </span>
-                        )}
+                          {hol && (
+                            <span
+                              title={hol.fullName}
+                              className="px-1 py-0.5 rounded text-xs font-semibold leading-none"
+                              style={{
+                                background:
+                                  hol.kind === "rest"
+                                    ? "var(--sd-tint-danger)"
+                                    : "var(--sd-tint-warn)",
+                                color: hol.kind === "rest" ? "var(--sd-danger)" : "var(--sd-warn)",
+                              }}
+                            >
+                              {hol.kind === "rest" ? "休" : "班"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 space-y-0.5">
+                          {hol && (
+                            <div
+                              className="text-xs truncate leading-tight"
+                              style={{
+                                color: hol.kind === "rest" ? "var(--sd-danger)" : "var(--sd-warn)",
+                              }}
+                            >
+                              {hol.name}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                            {evs.length > 0 && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: "var(--sd-cal)" }}
+                                title={`${evs.length} 条日程`}
+                              />
+                            )}
+                            {tds.length > 0 && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: "var(--sd-todo)" }}
+                                title={`${tds.length} 条待办截止`}
+                              />
+                            )}
+                            {prjs.length > 0 && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: "var(--sd-proj)" }}
+                                title={`${prjs.length} 个项目节点`}
+                              />
+                            )}
+                            {wideMode && evs[0] && (
+                              <span
+                                className="text-xs truncate max-w-[82px]"
+                                style={{ color: "var(--sd-text-2)" }}
+                              >
+                                {evs[0].title}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </div>
         )}
 
+        {/* Workweek View (Mon - Fri ONLY + Year Week Number Badge) */}
         {view === "week" && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-semibold tabular">
-                本周（{weekDays[0].ds.slice(5)} 至 {weekDays[6].ds.slice(5)}）
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className="px-2.5 py-0.5 rounded-full text-xs font-semibold tabular"
+                  style={{ background: "var(--sd-tint-cal)", color: "var(--sd-cal)" }}
+                >
+                  {workWeekData.weekInfo.year} 年 第 {workWeekData.weekInfo.week} 周 (W{workWeekData.weekInfo.week})
+                </span>
+                <span className="text-xs tabular" style={{ color: "var(--sd-text-2)" }}>
+                  {workWeekData.days[0].ds.slice(5)} 至 {workWeekData.days[4].ds.slice(5)}（工作日）
+                </span>
               </div>
-              <span className="text-xs" style={{ color: "var(--sd-text-3)" }}>
-                {wideMode ? "宽屏 7 列网格" : "窄栏纵向议程流 · 切宽屏看 7 列"}
-              </span>
+              <button
+                type="button"
+                onClick={openCalibrationModal}
+                className="text-xs hover:underline cursor-pointer"
+                style={{ color: "var(--sd-text-3)" }}
+              >
+                矫正第一周 ›
+              </button>
             </div>
 
             {wideMode ? (
-              <div className="grid grid-cols-7 gap-2">
-                {weekDays.map((day) => {
+              <div className="grid grid-cols-5 gap-2.5">
+                {workWeekData.days.map((day) => {
                   const hol = holidayMap.get(day.ds);
                   const { evs, tds, prjs } = getMarkers(day.ds);
                   return (
@@ -402,9 +484,9 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                         setSelectedDate(day.ds);
                         setView("day");
                       }}
-                      className="min-h-[360px] rounded-xl border p-2 cursor-pointer flex flex-col gap-2"
+                      className="min-h-[380px] rounded-xl border p-2.5 cursor-pointer flex flex-col gap-2"
                       style={{
-                        background: day.isWeekend ? "var(--sd-weekend)" : "var(--sd-card)",
+                        background: "var(--sd-card)",
                         borderColor: day.ds === today ? "var(--sd-cal)" : "var(--sd-border)",
                       }}
                     >
@@ -413,15 +495,10 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                         style={{ borderColor: "var(--sd-border)" }}
                       >
                         <div>
-                          <div
-                            className="text-xs"
-                            style={{
-                              color: day.isWeekend ? "var(--sd-danger)" : "var(--sd-text-3)",
-                            }}
-                          >
+                          <div className="text-xs" style={{ color: "var(--sd-text-3)" }}>
                             {day.label}
                           </div>
-                          <div className="text-sm font-semibold tabular">{day.d.getDate()}</div>
+                          <div className="text-sm font-semibold tabular">{day.ds.slice(5)}</div>
                         </div>
                         {hol && (
                           <span
@@ -454,17 +531,19 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                               ev.stopPropagation();
                               setEditingEvent({ ...e });
                             }}
-                            className="p-1.5 rounded-lg text-xs"
+                            className="p-2 rounded-lg text-xs"
                             style={{ background: "var(--sd-tint-cal)", color: "var(--sd-cal)" }}
                           >
-                            <div className="tabular font-medium">{e.startTime}</div>
-                            <div className="truncate">{e.title}</div>
+                            <div className="tabular font-medium">
+                              {e.startTime}-{e.endTime}
+                            </div>
+                            <div className="break-words">{e.title}</div>
                           </div>
                         ))}
                         {tds.map((t) => (
                           <div
                             key={t.id}
-                            className="p-1.5 rounded-lg text-xs truncate"
+                            className="p-1.5 rounded-lg text-xs break-words"
                             style={{ background: "var(--sd-tint-todo)", color: "var(--sd-todo)" }}
                           >
                             ✓ {t.title}
@@ -477,7 +556,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                               ev.stopPropagation();
                               onOpenProject(p.id);
                             }}
-                            className="p-1.5 rounded-lg text-xs truncate"
+                            className="p-1.5 rounded-lg text-xs break-words"
                             style={{ background: "var(--sd-tint-proj)", color: "var(--sd-proj)" }}
                           >
                             ◆ {p.name}
@@ -489,8 +568,8 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 })}
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {weekDays.map((day) => {
+              <div className="space-y-2">
+                {workWeekData.days.map((day) => {
                   const hol = holidayMap.get(day.ds);
                   const { evs, tds, prjs } = getMarkers(day.ds);
                   return (
@@ -502,7 +581,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                       }}
                       className="rounded-xl border p-3 cursor-pointer"
                       style={{
-                        background: day.isWeekend ? "var(--sd-weekend)" : "var(--sd-card)",
+                        background: "var(--sd-card)",
                         borderColor: day.ds === today ? "var(--sd-cal)" : "var(--sd-border)",
                       }}
                     >
@@ -540,8 +619,8 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                       <div className="space-y-1">
                         {evs.map((e) => (
                           <div key={e.id} className="text-xs flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--sd-cal)" }} />
-                            <span className="tabular font-medium" style={{ color: "var(--sd-text-2)" }}>
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--sd-cal)" }} />
+                            <span className="tabular font-medium shrink-0" style={{ color: "var(--sd-text-2)" }}>
                               {e.startTime}-{e.endTime}
                             </span>
                             <span className="truncate">{e.title}</span>
@@ -549,14 +628,14 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                         ))}
                         {tds.map((t) => (
                           <div key={t.id} className="text-xs flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--sd-todo)" }} />
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--sd-todo)" }} />
                             <span style={{ color: "var(--sd-todo)" }}>[待办]</span>
                             <span className="truncate">{t.title}</span>
                           </div>
                         ))}
                         {prjs.map((p) => (
                           <div key={p.id} className="text-xs flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--sd-proj)" }} />
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--sd-proj)" }} />
                             <span style={{ color: "var(--sd-proj)" }}>[项目]</span>
                             <span className="truncate">{p.name}</span>
                           </div>
@@ -572,6 +651,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
 
         {view === "day" && (() => {
           const hol = holidayMap.get(selectedDate);
+          const wk = getWeekInfo(selectedDate, week1Anchors);
           const { evs, prjs } = getMarkers(selectedDate);
           const dayTodos =
             selectedDate === today
@@ -587,6 +667,12 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 <div>
                   <div className="text-base font-semibold tabular flex items-center gap-2 flex-wrap">
                     <span>{selectedDate}</span>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-xs font-medium"
+                      style={{ background: "var(--sd-bg)", color: "var(--sd-text-2)" }}
+                    >
+                      W{wk.week}
+                    </span>
                     {selectedDate === today && (
                       <span
                         className="px-2 py-0.5 rounded-full text-xs text-white font-medium"
@@ -622,7 +708,6 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 </button>
               </div>
 
-              {/* Day Events */}
               <section className="space-y-2">
                 <div className="text-xs font-semibold" style={{ color: "var(--sd-text-3)" }}>
                   当日日程
@@ -632,7 +717,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                     className="rounded-xl border border-dashed p-4 text-xs text-center"
                     style={{ borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }}
                   >
-                    当天暂无日程，点击右上角「＋ 新建日程」添加
+                    当天暂无日程
                   </div>
                 ) : (
                   evs.map((e) => (
@@ -687,7 +772,6 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 )}
               </section>
 
-              {/* Day Todos */}
               <section className="space-y-2">
                 <div className="text-xs font-semibold" style={{ color: "var(--sd-text-3)" }}>
                   当日待办（可直接勾选）
@@ -729,7 +813,6 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 )}
               </section>
 
-              {/* Project markers */}
               {prjs.length > 0 && (
                 <section className="space-y-2">
                   <div className="text-xs font-semibold" style={{ color: "var(--sd-text-3)" }}>
@@ -760,6 +843,137 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
           );
         })()}
       </div>
+
+      {/* Week-1 Calibration Modal */}
+      {showWeekModal && (() => {
+        const curW1Mon = fmtLocalDate(getYearWeek1Monday(calibYear, calibDraft));
+        const previewToday = getWeekInfo(today, calibDraft);
+        return (
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowWeekModal(false);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-xs p-4"
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
+              style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)", color: "var(--sd-text)" }}
+            >
+              <h3 className="text-base font-semibold mb-1">手动矫正周别（哪一周是第 1 周）</h3>
+              <p className="text-xs mb-3.5" style={{ color: "var(--sd-text-3)" }}>
+                不同公司对「第 1 周（W1）」定义不同。选择目标年份后，指定第 1 周的任意一天（自动对齐到周一）即可校准月视图与周视图的全部周别。
+              </p>
+
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-medium" style={{ color: "var(--sd-text-2)" }}>
+                    选择年份
+                  </label>
+                  <select
+                    value={calibYear}
+                    onChange={(e) => setCalibYear(Number(e.target.value))}
+                    className="px-3 py-1.5 rounded-lg border text-xs tabular"
+                    style={{
+                      background: "var(--sd-input-bg)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-text)",
+                    }}
+                  >
+                    {[2025, 2026, 2027, 2028, 2029].map((y) => (
+                      <option key={y} value={y}>
+                        {y} 年
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block font-medium" style={{ color: "var(--sd-text-2)" }}>
+                    {calibYear} 年第 1 周（W1）起始周一
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={curW1Mon}
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const mon = fmtLocalDate(getMondayOfDate(e.target.value));
+                        setCalibDraft((prev) => ({ ...prev, [String(calibYear)]: mon }));
+                      }}
+                      className="flex-1 px-3 py-1.5 rounded-lg border text-xs tabular"
+                      style={{
+                        background: "var(--sd-input-bg)",
+                        borderColor: "var(--sd-border)",
+                        color: "var(--sd-text)",
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => shiftCalibWeek1(-1)}
+                      className="px-2.5 py-1 rounded-lg border hover:opacity-80 cursor-pointer"
+                      style={{ borderColor: "var(--sd-border)", background: "var(--sd-bg)" }}
+                    >
+                      ◀ W1 提前一周
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => shiftCalibWeek1(1)}
+                      className="px-2.5 py-1 rounded-lg border hover:opacity-80 cursor-pointer"
+                      style={{ borderColor: "var(--sd-border)", background: "var(--sd-bg)" }}
+                    >
+                      W1 延后一周 ▶
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const copy = { ...calibDraft };
+                        delete copy[String(calibYear)];
+                        setCalibDraft(copy);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border hover:opacity-80 cursor-pointer"
+                      style={{ borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className="p-3 rounded-xl border tabular"
+                  style={{ background: "var(--sd-tint-cal)", borderColor: "var(--sd-tab-cal-bd)", color: "var(--sd-cal)" }}
+                >
+                  预览结果：今天（{today}）为 <strong>{previewToday.year} 年 第 {previewToday.week} 周（W{previewToday.week}）</strong>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowWeekModal(false)}
+                    className="px-3.5 py-1.5 rounded-lg border cursor-pointer"
+                    style={{ borderColor: "var(--sd-border)" }}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onSaveWeek1Anchors(calibDraft);
+                      setShowWeekModal(false);
+                      onToast("周别矫正已保存并生效");
+                    }}
+                    className="px-4 py-1.5 rounded-lg text-white font-medium cursor-pointer hover:opacity-90"
+                    style={{ background: "var(--sd-cal)" }}
+                  >
+                    保存矫正
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Event Editor Modal */}
       {editingEvent && (

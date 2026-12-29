@@ -4,6 +4,7 @@ import {
   Bold,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   GripVertical,
   Highlighter,
@@ -35,14 +36,16 @@ interface ProjectsModuleProps {
     projectId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => Promise<void>;
   onEditUpdate: (
     projectId: string,
     updateId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => Promise<void>;
   onDeleteUpdate: (projectId: string, updateId: string) => Promise<void>;
   onPreviewImage: (src: string, caption?: string) => void;
@@ -87,7 +90,18 @@ function isHtmlLike(text: string): boolean {
   return /<(b|strong|i|em|u|span|font|div|p|br|mark|ul|ol|li)\b/i.test(text);
 }
 
-/** Displays local attachment images for a timeline update record. */
+/** Converts "YYYY-MM-DD HH:MM" to "YYYY-MM-DDTHH:MM" for <input type="datetime-local"> */
+function toDatetimeLocal(ts: string): string {
+  const m = ts.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+  if (m) return `${m[1]}T${m[2]}`;
+  return nowStr().replace(" ", "T");
+}
+
+/** Converts "YYYY-MM-DDTHH:MM" back to "YYYY-MM-DD HH:MM" */
+function fromDatetimeLocal(val: string): string {
+  return val.trim().replace("T", " ").slice(0, 16);
+}
+
 const UpdateImagesGallery: React.FC<{
   images: ProjectUpdateImage[];
   onPreview: (src: string, caption?: string) => void;
@@ -143,16 +157,21 @@ const UpdateImagesGallery: React.FC<{
   );
 };
 
-/** Styled text + multi-image editor modal for adding/editing a project timeline update. */
+/** Styled text + multi-image + editable timestamp modal for timeline updates. */
 const TimelineUpdateEditorModal: React.FC<{
   mode: "add" | "edit";
   currentDeadline: string;
   initialContent: string;
   initialDeadlineChange: string;
   initialImages: ProjectUpdateImage[];
-  originalTime?: string;
+  initialTime: string;
   onPreviewImage: (src: string, caption?: string) => void;
-  onSave: (contentHtml: string, deadlineChange: string, images: ProjectUpdateImage[]) => Promise<void>;
+  onSave: (
+    contentHtml: string,
+    deadlineChange: string,
+    images: ProjectUpdateImage[],
+    editedTime: string
+  ) => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
 }> = ({
@@ -161,7 +180,7 @@ const TimelineUpdateEditorModal: React.FC<{
   initialContent,
   initialDeadlineChange,
   initialImages,
-  originalTime,
+  initialTime,
   onPreviewImage,
   onSave,
   onClose,
@@ -170,6 +189,8 @@ const TimelineUpdateEditorModal: React.FC<{
   const editorRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [deadlineChange, setDeadlineChange] = useState(initialDeadlineChange);
+  const [timeInput, setTimeInput] = useState(() => toDatetimeLocal(initialTime || nowStr()));
+  const [timeTouched, setTimeTouched] = useState(false);
   const [images, setImages] = useState<ProjectUpdateImage[]>(initialImages);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
 
@@ -265,7 +286,15 @@ const TimelineUpdateEditorModal: React.FC<{
       onToast("请填写更新内容或添加图片");
       return;
     }
-    await onSave(html, deadlineChange, images);
+    // If adding and user didn't modify time, pass empty so backend stamps exact current real-time clock;
+    // if user edited time (either add or edit), pass their chosen YYYY-MM-DD HH:MM!
+    const finalTime =
+      mode === "add"
+        ? timeTouched
+          ? fromDatetimeLocal(timeInput)
+          : ""
+        : fromDatetimeLocal(timeInput);
+    await onSave(html, deadlineChange, images, finalTime);
   };
 
   return (
@@ -283,9 +312,7 @@ const TimelineUpdateEditorModal: React.FC<{
           {mode === "add" ? "添加项目更新" : "编辑更新记录"}
         </h3>
         <p className="text-xs mb-3" style={{ color: "var(--sd-text-3)" }}>
-          {mode === "add"
-            ? "支持加粗/斜体/下划线/标色/高亮及粘贴多张截图，保存时自动写入实时时间。"
-            : `编辑将严格保留原始首次创建时间：${originalTime}`}
+          支持文字标色高亮与多张截图；默认自动使用当前实时时间，也可以在下方手动调整时间。
         </p>
 
         <div className="space-y-3 text-xs">
@@ -334,7 +361,6 @@ const TimelineUpdateEditorModal: React.FC<{
 
               <span className="opacity-25 mx-0.5">|</span>
 
-              {/* Text Color Dots */}
               <div className="flex items-center gap-1" title="选中文字后点击标色">
                 {TEXT_COLORS.map((c) => (
                   <button
@@ -354,7 +380,6 @@ const TimelineUpdateEditorModal: React.FC<{
 
               <span className="opacity-25 mx-0.5">|</span>
 
-              {/* Highlight Pills */}
               <div className="flex items-center gap-1" title="选中文字后点击背景高亮">
                 <Highlighter className="w-3.5 h-3.5 opacity-60" />
                 {HIGHLIGHT_COLORS.map((h) => (
@@ -410,12 +435,12 @@ const TimelineUpdateEditorModal: React.FC<{
               suppressContentEditableWarning
               onPaste={handlePaste}
               data-placeholder="输入更新内容（选中文字可标色/高亮，直接 Ctrl+V 粘贴截图）…"
-              className="sd-rte p-3 min-h-[110px] max-h-[220px] overflow-y-auto sd-scroll text-sm"
+              className="sd-rte p-3 min-h-[105px] max-h-[210px] overflow-y-auto sd-scroll text-sm"
               style={{ color: "var(--sd-text)" }}
             />
           </div>
 
-          {/* Attached Images List with Preview / Resize / Reorder / Delete */}
+          {/* Attached Images */}
           {images.length > 0 && (
             <div className="space-y-2">
               <div className="font-medium" style={{ color: "var(--sd-text-2)" }}>
@@ -443,36 +468,34 @@ const TimelineUpdateEditorModal: React.FC<{
                           …
                         </div>
                       )}
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex items-center gap-1 flex-wrap">
-                          {[
-                            ["小", 45],
-                            ["中", 70],
-                            ["满宽", 100],
-                          ].map(([lbl, w]) => (
-                            <button
-                              key={String(lbl)}
-                              type="button"
-                              onClick={() => resizeImage(idx, Number(w))}
-                              className="px-2 py-0.5 rounded border text-xs cursor-pointer"
-                              style={
-                                img.width === w
-                                  ? {
-                                      background: "var(--sd-tint-proj)",
-                                      borderColor: "var(--sd-proj)",
-                                      color: "var(--sd-proj)",
-                                    }
-                                  : {
-                                      background: "var(--sd-card)",
-                                      borderColor: "var(--sd-border)",
-                                      color: "var(--sd-text-2)",
-                                    }
-                              }
-                            >
-                              {lbl}
-                            </button>
-                          ))}
-                        </div>
+                      <div className="flex-1 min-w-0 flex items-center gap-1 flex-wrap">
+                        {[
+                          ["小", 45],
+                          ["中", 70],
+                          ["满宽", 100],
+                        ].map(([lbl, w]) => (
+                          <button
+                            key={String(lbl)}
+                            type="button"
+                            onClick={() => resizeImage(idx, Number(w))}
+                            className="px-2 py-0.5 rounded border text-xs cursor-pointer"
+                            style={
+                              img.width === w
+                                ? {
+                                    background: "var(--sd-tint-proj)",
+                                    borderColor: "var(--sd-proj)",
+                                    color: "var(--sd-proj)",
+                                  }
+                                : {
+                                    background: "var(--sd-card)",
+                                    borderColor: "var(--sd-border)",
+                                    color: "var(--sd-text-2)",
+                                  }
+                            }
+                          >
+                            {lbl}
+                          </button>
+                        ))}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -512,21 +535,57 @@ const TimelineUpdateEditorModal: React.FC<{
             </div>
           )}
 
-          <div>
-            <label className="block mb-1 font-medium" style={{ color: "var(--sd-text-2)" }}>
-              截止日期变化（可选，当前：{currentDeadline || "未设置"}）
-            </label>
-            <input
-              type="date"
-              value={deadlineChange}
-              onChange={(e) => setDeadlineChange(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border text-sm tabular"
-              style={{
-                background: "var(--sd-input-bg)",
-                borderColor: "var(--sd-border)",
-                color: "var(--sd-text)",
-              }}
-            />
+          {/* Editable Update Timestamp + Optional Deadline Adjustment */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-medium flex items-center gap-1" style={{ color: "var(--sd-text-2)" }}>
+                  <Clock className="w-3.5 h-3.5" /> 更新时间（可修改）
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimeInput(toDatetimeLocal(nowStr()));
+                    setTimeTouched(false);
+                  }}
+                  className="hover:underline cursor-pointer"
+                  style={{ color: "var(--sd-proj)" }}
+                >
+                  设为现在
+                </button>
+              </div>
+              <input
+                type="datetime-local"
+                value={timeInput}
+                onChange={(e) => {
+                  setTimeInput(e.target.value);
+                  setTimeTouched(true);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs tabular"
+                style={{
+                  background: "var(--sd-input-bg)",
+                  borderColor: "var(--sd-border)",
+                  color: "var(--sd-text)",
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="block mb-1 font-medium" style={{ color: "var(--sd-text-2)" }}>
+                截止日期变化（当前：{currentDeadline || "未设"}）
+              </label>
+              <input
+                type="date"
+                value={deadlineChange}
+                onChange={(e) => setDeadlineChange(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs tabular"
+                style={{
+                  background: "var(--sd-input-bg)",
+                  borderColor: "var(--sd-border)",
+                  color: "var(--sd-text)",
+                }}
+              />
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -555,7 +614,6 @@ const TimelineUpdateEditorModal: React.FC<{
 
 export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
   wideMode,
-  widthPreset,
   projects,
   projectSort,
   activeProjectId,
@@ -572,8 +630,15 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
   onToast,
 }) => {
   const [search, setSearch] = useState("");
+  // Default filter: ONLY show "进行中" projects as requested!
+  const [statusFilter, setStatusFilter] = useState<"进行中" | "已完成" | "已暂停" | "全部">("进行中");
+
+  // Pointer-event drag-reorder state (works 100% natively in Windows WebView2!)
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const dragJustFinishedRef = useRef<number>(0);
+
   const [projectModal, setProjectModal] = useState<ProjectItem | null>(null);
   const [updateModal, setUpdateModal] = useState<{
     mode: "add" | "edit";
@@ -582,21 +647,36 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
     content: string;
     deadlineChange: string;
     images: ProjectUpdateImage[];
-    originalTime?: string;
+    initialTime: string;
   } | null>(null);
 
   useEffect(() => {
-    onBusyChange?.(Boolean(projectModal || updateModal));
+    onBusyChange?.(Boolean(projectModal || updateModal || draggingId));
     return () => onBusyChange?.(false);
-  }, [projectModal, updateModal, onBusyChange]);
+  }, [projectModal, updateModal, draggingId, onBusyChange]);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
-  const isNarrow = widthPreset === "narrow";
+
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let done = 0;
+    let paused = 0;
+    projects.forEach((p) => {
+      if (p.status === "进行中") active += 1;
+      else if (p.status === "已完成") done += 1;
+      else paused += 1;
+    });
+    return { 进行中: active, 已完成: done, 已暂停: paused, 全部: projects.length };
+  }, [projects]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return [...projects]
-      .filter((p) => !q || p.name.toLowerCase().includes(q))
+      .filter((p) => {
+        if (statusFilter !== "全部" && p.status !== statusFilter) return false;
+        if (q && !p.name.toLowerCase().includes(q)) return false;
+        return true;
+      })
       .sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         if (projectSort === "manual") {
@@ -609,7 +689,85 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
         if (projectSort === "created") return b.createdAt.localeCompare(a.createdAt);
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [projects, search, projectSort]);
+  }, [projects, search, statusFilter, projectSort]);
+
+  // Pointer-based drag reorder handler (rock-solid on Windows WebView2)
+  const startPointerDrag = (e: React.PointerEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingId(id);
+    setDragOverId(id);
+    let currentOver = id;
+
+    const findTargetAtPoint = (clientX: number, clientY: number): string | null => {
+      let bestId: string | null = null;
+      let bestDist = Infinity;
+      for (const item of filtered) {
+        const el = cardRefs.current[item.id];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (
+          clientX >= rect.left - 8 &&
+          clientX <= rect.right + 8 &&
+          clientY >= rect.top - 6 &&
+          clientY <= rect.bottom + 6
+        ) {
+          return item.id;
+        }
+        const cx = (rect.left + rect.right) / 2;
+        const cy = (rect.top + rect.bottom) / 2;
+        const dist = Math.hypot(clientX - cx, clientY - cy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestId = item.id;
+        }
+      }
+      return bestDist < 120 ? bestId : null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const target = findTargetAtPoint(ev.clientX, ev.clientY);
+      if (target) {
+        currentOver = target;
+        setDragOverId(target);
+      }
+    };
+
+    const onUp = async () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      dragJustFinishedRef.current = Date.now();
+      setDraggingId(null);
+      setDragOverId(null);
+
+      if (!currentOver || currentOver === id) return;
+
+      const visibleIds = filtered.map((p) => p.id);
+      const fromIdx = visibleIds.indexOf(id);
+      const toIdx = visibleIds.indexOf(currentOver);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+
+      const reorderedVisible = [...visibleIds];
+      const [moved] = reorderedVisible.splice(fromIdx, 1);
+      reorderedVisible.splice(toIdx, 0, moved);
+
+      // Merge visible reordered list back with any filtered-out projects cleanly
+      const visibleSet = new Set(reorderedVisible);
+      const hiddenIds = projects.map((p) => p.id).filter((pid) => !visibleSet.has(pid));
+      const finalIds = [...reorderedVisible, ...hiddenIds];
+
+      if (projectSort !== "manual") {
+        onChangeSort("manual");
+      }
+      await onReorderProjects(finalIds);
+      onToast("项目顺序已调整并保存");
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
 
   const statusBadgeStyle = (status: ProjectItem["status"]) => {
     if (status === "进行中") return { background: "var(--sd-tint-proj)", color: "var(--sd-proj)" };
@@ -665,35 +823,6 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
       updates: [],
     });
     onToast("已复制项目");
-  };
-
-  const handleDropProject = async (targetId: string) => {
-    if (!draggingId || draggingId === targetId) {
-      setDraggingId(null);
-      setDragOverId(null);
-      return;
-    }
-    const ids = filtered.map((p) => p.id);
-    const fromIdx = ids.indexOf(draggingId);
-    const toIdx = ids.indexOf(targetId);
-    if (fromIdx < 0 || toIdx < 0) return;
-
-    const reorderedVisible = [...ids];
-    const [moved] = reorderedVisible.splice(fromIdx, 1);
-    reorderedVisible.splice(toIdx, 0, moved);
-
-    // Keep any hidden (filtered-out) projects at the end
-    const visibleSet = new Set(reorderedVisible);
-    const remaining = projects.map((p) => p.id).filter((id) => !visibleSet.has(id));
-    const finalIds = [...reorderedVisible, ...remaining];
-
-    setDraggingId(null);
-    setDragOverId(null);
-    if (projectSort !== "manual") {
-      onChangeSort("manual");
-    }
-    await onReorderProjects(finalIds);
-    onToast("项目顺序已更新并保存");
   };
 
   function renderProjectModal() {
@@ -819,10 +948,18 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
     );
   }
 
+  /* =========================================================
+     Project Detail View:
+     - Top: Project Info + Timeline
+     - Bottom (Always at the bottom!): 总结 & 备注
+     ========================================================= */
   if (activeProject) {
+    const sortedUpdates = [...activeProject.updates].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+
     return (
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* Project Detail Header */}
         <div
           className="shrink-0 px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
           style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
@@ -902,12 +1039,12 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
           </div>
         </div>
 
-        {/* Detail Content: Left Info+Summary | Right Rich Timeline */}
-        <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-3.5">
+        <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-3.5 space-y-4">
+          {/* Upper Section: Project Info + Timeline */}
           <div className={`grid ${wideMode ? "grid-cols-12" : "grid-cols-1"} gap-4`}>
-            <div className={`${wideMode ? "col-span-7" : ""} space-y-4`}>
+            <div className={wideMode ? "col-span-6" : ""}>
               <div
-                className="rounded-xl border p-3.5 space-y-2"
+                className="rounded-xl border p-3.5 space-y-2 h-full"
                 style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
               >
                 <div className="flex items-center justify-between text-xs">
@@ -923,39 +1060,16 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                   key={`${activeProject.id}_info`}
                   value={activeProject.infoHtml}
                   placeholder="记录项目背景、需求说明，支持 Ctrl+V 粘贴截图与链接…"
-                  minHeight={140}
+                  minHeight={160}
                   onChange={(html) =>
                     void onSaveProject({ ...activeProject, infoHtml: html, updatedAt: nowStr() })
                   }
                   onPreviewImage={onPreviewImage}
                 />
               </div>
-
-              <div
-                className="rounded-xl border p-3.5 space-y-2"
-                style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span className="w-1.5 h-4 rounded-full" style={{ background: "var(--sd-quick)" }} />
-                    总结 &amp; 备注
-                  </span>
-                  <span style={{ color: "var(--sd-text-3)" }}>自动保存</span>
-                </div>
-                <RichTextEditor
-                  key={`${activeProject.id}_summary`}
-                  value={activeProject.summaryHtml}
-                  placeholder="记录阶段总结、注意事项或临时备注…"
-                  minHeight={120}
-                  onChange={(html) =>
-                    void onSaveProject({ ...activeProject, summaryHtml: html, updatedAt: nowStr() })
-                  }
-                  onPreviewImage={onPreviewImage}
-                />
-              </div>
             </div>
 
-            <div className={`${wideMode ? "col-span-5" : ""}`}>
+            <div className={wideMode ? "col-span-6" : ""}>
               <div
                 className="rounded-xl border p-3.5 h-full flex flex-col"
                 style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
@@ -974,6 +1088,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                         content: "",
                         deadlineChange: "",
                         images: [],
+                        initialTime: nowStr(),
                       })
                     }
                     className="px-2.5 py-1 rounded-lg text-xs font-medium text-white cursor-pointer hover:opacity-90"
@@ -983,7 +1098,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                   </button>
                 </div>
 
-                {activeProject.updates.length === 0 ? (
+                {sortedUpdates.length === 0 ? (
                   <div
                     className="rounded-xl border border-dashed p-5 text-xs text-center"
                     style={{ borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }}
@@ -992,10 +1107,10 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                   </div>
                 ) : (
                   <div
-                    className="space-y-4 relative pl-4"
+                    className="space-y-3.5 relative pl-4"
                     style={{ borderLeft: "1px solid var(--sd-border)" }}
                   >
-                    {activeProject.updates.map((u: ProjectUpdate) => {
+                    {sortedUpdates.map((u: ProjectUpdate) => {
                       const imgs = parseUpdateImages(u.imagesJson);
                       return (
                         <div key={u.id} className="relative group">
@@ -1024,7 +1139,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                                     content: u.content,
                                     deadlineChange: u.deadlineChange,
                                     images: imgs,
-                                    originalTime: u.createdAt,
+                                    initialTime: u.createdAt,
                                   })
                                 }
                                 className="px-1.5 py-0.5 rounded hover:bg-black/5 cursor-pointer"
@@ -1078,6 +1193,30 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Bottom Full-Width Section: 总结 & 备注 */}
+          <div
+            className="rounded-xl border p-3.5 space-y-2"
+            style={{ background: "var(--sd-card)", borderColor: "var(--sd-border)" }}
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold flex items-center gap-1.5">
+                <span className="w-1.5 h-4 rounded-full" style={{ background: "var(--sd-quick)" }} />
+                总结 &amp; 备注
+              </span>
+              <span style={{ color: "var(--sd-text-3)" }}>自动保存</span>
+            </div>
+            <RichTextEditor
+              key={`${activeProject.id}_summary`}
+              value={activeProject.summaryHtml}
+              placeholder="记录阶段总结、注意事项或临时备注…"
+              minHeight={120}
+              onChange={(html) =>
+                void onSaveProject({ ...activeProject, summaryHtml: html, updatedAt: nowStr() })
+              }
+              onPreviewImage={onPreviewImage}
+            />
+          </div>
         </div>
 
         {updateModal && (
@@ -1087,12 +1226,18 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
             initialContent={updateModal.content}
             initialDeadlineChange={updateModal.deadlineChange}
             initialImages={updateModal.images}
-            originalTime={updateModal.originalTime}
+            initialTime={updateModal.initialTime}
             onPreviewImage={onPreviewImage}
-            onSave={async (html, deadlineChange, imgs) => {
+            onSave={async (html, deadlineChange, imgs, editedTime) => {
               const imagesJson = JSON.stringify(imgs);
               if (updateModal.mode === "add") {
-                await onAddUpdate(updateModal.projectId, html, deadlineChange, imagesJson);
+                await onAddUpdate(
+                  updateModal.projectId,
+                  html,
+                  deadlineChange,
+                  imagesJson,
+                  editedTime || undefined
+                );
                 onToast("已添加项目更新记录");
               } else if (updateModal.updateId) {
                 await onEditUpdate(
@@ -1100,9 +1245,10 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                   updateModal.updateId,
                   html,
                   deadlineChange,
-                  imagesJson
+                  imagesJson,
+                  editedTime || undefined
                 );
-                onToast("已修改记录（保留原首次创建时间）");
+                onToast("已更新该条记录");
               }
               setUpdateModal(null);
             }}
@@ -1116,74 +1262,126 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
     );
   }
 
+  /* =========================================================
+     Project List View:
+     - Status Filter (Default: 进行中)
+     - Compact Flat Cards (Zero dead whitespace)
+     - Pointer-Event Drag-Reorder Handle (Works on WebView2!)
+     ========================================================= */
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Toolbar */}
       <div
-        className="shrink-0 px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+        className="shrink-0 px-3.5 py-2.5 border-b space-y-2"
         style={{ borderColor: "var(--sd-border)" }}
       >
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜索项目名称…"
-          className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg border text-xs outline-none"
-          style={{
-            background: "var(--sd-card)",
-            borderColor: "var(--sd-border)",
-            color: "var(--sd-text)",
-          }}
-        />
-        <div className="flex items-center gap-1.5">
-          <select
-            value={projectSort}
-            onChange={(e) =>
-              onChangeSort(e.target.value as "manual" | "updated" | "deadline" | "created")
-            }
-            className="px-2 py-1.5 rounded-lg border text-xs"
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索项目名称…"
+            className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg border text-xs outline-none"
             style={{
               background: "var(--sd-card)",
               borderColor: "var(--sd-border)",
-              color: "var(--sd-text-2)",
+              color: "var(--sd-text)",
             }}
-          >
-            <option value="manual">手动拖拽序</option>
-            <option value="updated">按最近更新</option>
-            <option value="deadline">按截止日期</option>
-            <option value="created">按创建时间</option>
-          </select>
-          <button
-            type="button"
-            onClick={openNewProject}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-white flex items-center gap-1 cursor-pointer hover:opacity-90 shrink-0"
-            style={{ background: "var(--sd-proj)" }}
-          >
-            <Plus className="w-3.5 h-3.5" /> 新建
-          </button>
-        </div>
-      </div>
-
-      {/* Narrow-Friendly Draggable Project List */}
-      <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-3.5">
-        {filtered.length === 0 ? (
-          <div
-            className="rounded-xl border border-dashed p-8 text-center space-y-2"
-            style={{ borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }}
-          >
-            <div className="text-sm">还没有项目记录</div>
+          />
+          <div className="flex items-center gap-1.5">
+            <select
+              value={projectSort}
+              onChange={(e) =>
+                onChangeSort(e.target.value as "manual" | "updated" | "deadline" | "created")
+              }
+              className="px-2 py-1.5 rounded-lg border text-xs"
+              style={{
+                background: "var(--sd-card)",
+                borderColor: "var(--sd-border)",
+                color: "var(--sd-text-2)",
+              }}
+            >
+              <option value="manual">手动拖拽序</option>
+              <option value="updated">按最近更新</option>
+              <option value="deadline">按截止日期</option>
+              <option value="created">按创建时间</option>
+            </select>
             <button
               type="button"
               onClick={openNewProject}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-white flex items-center gap-1 cursor-pointer hover:opacity-90 shrink-0"
               style={{ background: "var(--sd-proj)" }}
             >
-              ＋ 新建第一个项目
+              <Plus className="w-3.5 h-3.5" /> 新建
             </button>
+          </div>
+        </div>
+
+        {/* Status Filter Pills (Default: 进行中) */}
+        <div className="flex items-center gap-1.5 flex-wrap text-xs">
+          {(["进行中", "已完成", "已暂停", "全部"] as const).map((st) => {
+            const active = statusFilter === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className="px-2.5 py-1 rounded-full border font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                style={
+                  active
+                    ? {
+                        background: "var(--sd-tint-proj)",
+                        borderColor: "var(--sd-proj)",
+                        color: "var(--sd-proj)",
+                      }
+                    : {
+                        background: "var(--sd-card)",
+                        borderColor: "var(--sd-border)",
+                        color: "var(--sd-text-2)",
+                      }
+                }
+              >
+                <span>{st}</span>
+                <span className="tabular opacity-75">{statusCounts[st]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Compact Flat Project Cards */}
+      <div className="flex-1 min-h-0 overflow-y-auto sd-scroll p-3">
+        {filtered.length === 0 ? (
+          <div
+            className="rounded-xl border border-dashed p-7 text-center space-y-2"
+            style={{ borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }}
+          >
+            <div className="text-sm">
+              {statusFilter === "全部" ? "还没有项目记录" : `当前没有「${statusFilter}」的项目`}
+            </div>
+            <div className="flex items-center justify-center gap-2">
+              {statusFilter !== "全部" && projects.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("全部")}
+                  className="px-3 py-1.5 rounded-lg border text-xs cursor-pointer"
+                  style={{ borderColor: "var(--sd-border)", background: "var(--sd-card)" }}
+                >
+                  查看全部项目
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewProject}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer"
+                style={{ background: "var(--sd-proj)" }}
+              >
+                ＋ 新建项目
+              </button>
+            </div>
           </div>
         ) : (
           <>
-            <div className={`grid ${wideMode ? "grid-cols-2" : "grid-cols-1"} gap-2.5`}>
+            <div className={`grid ${wideMode ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-1"} gap-2`}>
               {filtered.map((p) => {
                 const diff = daysDiff(p.deadline);
                 const badge =
@@ -1194,62 +1392,55 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                     : diff === 0
                     ? "今天截止"
                     : `剩${diff}天`;
-                const isOver = dragOverId === p.id && draggingId !== p.id;
+                const isDragging = draggingId === p.id;
+                const isOver = dragOverId === p.id && draggingId !== null && draggingId !== p.id;
 
                 return (
                   <div
                     key={p.id}
-                    draggable
-                    onDragStart={(e) => {
-                      setDraggingId(p.id);
-                      e.dataTransfer.effectAllowed = "move";
+                    ref={(el) => {
+                      cardRefs.current[p.id] = el;
                     }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverId(p.id);
+                    onClick={() => {
+                      if (Date.now() - dragJustFinishedRef.current < 200) return;
+                      onSelectProject(p.id);
                     }}
-                    onDragLeave={() => {
-                      if (dragOverId === p.id) setDragOverId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      void handleDropProject(p.id);
-                    }}
-                    onDragEnd={() => {
-                      setDraggingId(null);
-                      setDragOverId(null);
-                    }}
-                    onClick={() => onSelectProject(p.id)}
-                    className={`group rounded-xl border ${isNarrow ? "p-3" : "p-3.5"} cursor-pointer transition-all hover:shadow-sm flex flex-col justify-between gap-2.5`}
+                    className="group rounded-xl border px-2.5 py-2 cursor-pointer transition-all hover:shadow-xs flex items-center gap-2"
                     style={{
-                      background: "var(--sd-card)",
+                      background: isDragging ? "var(--sd-tint-proj)" : "var(--sd-card)",
                       borderColor: isOver ? "var(--sd-proj)" : "var(--sd-border)",
                       borderLeft: `3px solid ${p.accent}`,
-                      opacity: draggingId === p.id ? 0.55 : 1,
+                      opacity: isDragging ? 0.72 : 1,
                       boxShadow: isOver ? "0 0 0 2px var(--sd-proj)" : undefined,
                     }}
                   >
-                    <div className="space-y-1.5">
-                      {/* Row 1: Drag Handle + Status + Pin + Actions */}
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                    {/* Pointer-event Drag Handle */}
+                    <div
+                      onPointerDown={(e) => startPointerDrag(e, p.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      title="按住上下拖动调整顺序"
+                      className="self-stretch px-0.5 flex items-center cursor-grab active:cursor-grabbing opacity-45 group-hover:opacity-100 shrink-0 touch-none"
+                      style={{ color: "var(--sd-text-3)" }}
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </div>
+
+                    {/* Compact 2-Line Body */}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <span
-                            title="按住拖拽调整项目顺序"
-                            className="cursor-grab active:cursor-grabbing opacity-45 group-hover:opacity-90 shrink-0"
-                            style={{ color: "var(--sd-text-3)" }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </span>
-                          <span
-                            className="px-2 py-0.5 rounded-full text-xs font-medium shrink-0"
+                            className="px-1.5 py-0.5 rounded text-xs font-medium shrink-0 leading-none"
                             style={statusBadgeStyle(p.status)}
                           >
                             {p.status}
                           </span>
                           {p.pinned && (
-                            <Pin className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--sd-proj)" }} />
+                            <Pin className="w-3 h-3 shrink-0" style={{ color: "var(--sd-proj)" }} />
                           )}
+                          <h3 className="text-sm font-semibold leading-snug break-words min-w-0">
+                            {p.name}
+                          </h3>
                         </div>
 
                         <div
@@ -1263,7 +1454,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                             className="p-1 rounded hover:bg-black/5 cursor-pointer"
                             style={{ color: p.pinned ? "var(--sd-proj)" : "var(--sd-text-3)" }}
                           >
-                            <Pin className="w-3.5 h-3.5" />
+                            <Pin className="w-3 h-3" />
                           </button>
                           <button
                             type="button"
@@ -1272,7 +1463,7 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                             className="p-1 rounded hover:bg-black/5 cursor-pointer"
                             style={{ color: "var(--sd-text-3)" }}
                           >
-                            <Copy className="w-3.5 h-3.5" />
+                            <Copy className="w-3 h-3" />
                           </button>
                           <button
                             type="button"
@@ -1284,27 +1475,18 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                             className="p-1 rounded hover:bg-black/5 cursor-pointer"
                             style={{ color: "var(--sd-danger)" }}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
 
-                      {/* Row 2: Full Wrapping Project Name (never clipped in narrow mode) */}
-                      <h3 className="text-sm font-semibold leading-snug break-words">{p.name}</h3>
-                    </div>
-
-                    {/* Row 3: Deadline + Countdown + Recent Update (clean wrap for narrow width) */}
-                    <div
-                      className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs pt-2 border-t"
-                      style={{ borderColor: "var(--sd-border-subtle)" }}
-                    >
-                      <div className="flex items-center gap-1.5 flex-wrap tabular">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs tabular">
                         <span style={{ color: "var(--sd-text-2)" }}>
                           截止 {p.deadline || "未设"}
                         </span>
                         {badge && (
                           <span
-                            className="px-1.5 py-0.5 rounded-md font-medium"
+                            className="px-1.5 py-0.5 rounded font-medium leading-none"
                             style={{
                               background:
                                 diff !== null && diff < 0 ? "var(--sd-tint-danger)" : "var(--sd-bg)",
@@ -1315,17 +1497,17 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                             {badge}
                           </span>
                         )}
+                        <span style={{ color: "var(--sd-text-3)" }}>
+                          更新 {p.updatedAt.slice(5)}
+                        </span>
                       </div>
-                      <span className="tabular" style={{ color: "var(--sd-text-3)" }}>
-                        更新 {p.updatedAt.slice(5)}
-                      </span>
                     </div>
                   </div>
                 );
               })}
             </div>
-            <div className="text-xs mt-3" style={{ color: "var(--sd-text-3)" }}>
-              提示：按住卡片左侧把手可拖拽调整顺序；顶栏支持切换「窄栏 / 标准 / 宽屏」并自动记忆宽度。
+            <div className="text-xs mt-2.5" style={{ color: "var(--sd-text-3)" }}>
+              按住卡片左侧把手上下拖动即可排序（自动保存）；默认筛选「进行中」，可切换查看已完成项目。
             </div>
           </>
         )}

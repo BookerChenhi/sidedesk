@@ -544,24 +544,37 @@ export const QuickModule: React.FC<QuickModuleProps> = ({
                     </button>
                   )}
                 </div>
-                <input
-                  type="text"
-                  value={editing.target}
-                  onChange={(e) => setEditing({ ...editing, target: e.target.value })}
-                  placeholder={
-                    editing.category === "网址"
-                      ? "https://..."
-                      : editing.category === "命令/常用语"
-                      ? "直接输入要一键复制的常用语，或批处理命令"
-                      : "点右上角浏览选择，或手动粘贴路径"
-                  }
-                  className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
-                  style={{
-                    background: "var(--sd-input-bg)",
-                    borderColor: "var(--sd-border)",
-                    color: "var(--sd-text)",
-                  }}
-                />
+                {editing.category === "命令/常用语" ? (
+                  <textarea
+                    rows={5}
+                    value={editing.target}
+                    onChange={(e) => setEditing({ ...editing, target: e.target.value })}
+                    placeholder="支持多行换行输入：可直接输入多行常用语（如开票信息、模板回复），或输入脚本命令"
+                    className="w-full px-3 py-2 rounded-lg border text-sm leading-relaxed outline-none resize-y select-text"
+                    style={{
+                      background: "var(--sd-input-bg)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-text)",
+                    }}
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={editing.target}
+                    onChange={(e) => setEditing({ ...editing, target: e.target.value })}
+                    placeholder={
+                      editing.category === "网址"
+                        ? "https://..."
+                        : "点右上角浏览选择，或手动粘贴路径"
+                    }
+                    className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
+                    style={{
+                      background: "var(--sd-input-bg)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-text)",
+                    }}
+                  />
+                )}
               </div>
 
               <div>

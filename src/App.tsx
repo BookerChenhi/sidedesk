@@ -21,6 +21,8 @@ import {
   deleteQuickItem,
   deleteTodo,
   editProjectUpdate,
+  fmtLocalDate,
+  getMondayOfDate,
   isTauri,
   loadAllData,
   nowStr,
@@ -75,6 +77,7 @@ export default function App() {
   const [projectSort, setProjectSort] = useState<"manual" | "updated" | "deadline" | "created">(
     "manual"
   );
+  const [week1Anchors, setWeek1Anchors] = useState<Record<string, string>>({});
 
   const [themeId, setThemeId] = useState("paper");
   const [customBgHex, setCustomBgHex] = useState("#F0F4F2");
@@ -174,6 +177,18 @@ export default function App() {
         ? rawSort
         : "manual";
 
+    let parsedAnchors: Record<string, string> = {};
+    if (s.week1Anchors) {
+      try {
+        const obj = JSON.parse(s.week1Anchors);
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          parsedAnchors = obj as Record<string, string>;
+        }
+      } catch {
+        parsedAnchors = {};
+      }
+    }
+
     setAlwaysOnTopState(savedTop);
     setClickOutsideCollapse(savedClickOutside);
     setAutoHideEnabled(savedAutoHide);
@@ -182,6 +197,7 @@ export default function App() {
     setDockYRatio(savedY);
     setActiveModule(savedMod);
     setProjectSort(savedSort);
+    setWeek1Anchors(parsedAnchors);
     setLoaded(true);
 
     // Always boot into fixed right-edge vertical dock (expands ONLY on click)
@@ -482,21 +498,64 @@ export default function App() {
     );
   };
 
+  const handleSaveWeek1Anchors = async (next: Record<string, string>) => {
+    setWeek1Anchors(next);
+    await saveSetting("week1Anchors", JSON.stringify(next));
+  };
+
+  const handleApplyAiSetting = async (patch: Record<string, unknown>) => {
+    if (typeof patch.themeId === "string" && patch.themeId.trim()) {
+      const id = patch.themeId.trim();
+      setThemeId(id);
+      setIsDark(applyPresetTheme(id));
+      await saveSetting("themeId", id);
+    }
+    if (typeof patch.alwaysOnTop === "boolean") {
+      setAlwaysOnTopState(patch.alwaysOnTop);
+      await setAlwaysOnTop(patch.alwaysOnTop);
+    }
+    if (typeof patch.clickOutsideCollapse === "boolean") {
+      setClickOutsideCollapse(patch.clickOutsideCollapse);
+      await saveSetting("clickOutsideCollapse", String(patch.clickOutsideCollapse));
+    }
+    if (
+      typeof patch.week1AnchorYear === "string" &&
+      typeof patch.week1AnchorDate === "string" &&
+      /^\d{4}$/.test(patch.week1AnchorYear.trim()) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(patch.week1AnchorDate.trim())
+    ) {
+      const normalizedMon = fmtLocalDate(getMondayOfDate(patch.week1AnchorDate.trim()));
+      const next = { ...week1Anchors, [patch.week1AnchorYear.trim()]: normalizedMon };
+      await handleSaveWeek1Anchors(next);
+    }
+  };
+
   const handleAddProjectUpdate = async (
     projectId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => {
-    const upd = await addProjectUpdate(uid("upd"), projectId, content, deadlineChange, imagesJson);
+    const upd = await addProjectUpdate(
+      uid("upd"),
+      projectId,
+      content,
+      deadlineChange,
+      imagesJson,
+      customTime
+    );
     setProjects((prev) =>
       prev.map((p) => {
         if (p.id !== projectId) return p;
+        const nextUpdates = [upd, ...p.updates].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        );
         return {
           ...p,
           deadline: deadlineChange || p.deadline,
-          updatedAt: upd.createdAt,
-          updates: [upd, ...p.updates],
+          updatedAt: nextUpdates[0]?.createdAt || upd.createdAt,
+          updates: nextUpdates,
         };
       })
     );
@@ -507,20 +566,33 @@ export default function App() {
     updateId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => {
-    await editProjectUpdate(updateId, content, deadlineChange, imagesJson);
+    await editProjectUpdate(updateId, content, deadlineChange, imagesJson, customTime);
     const ts = nowStr();
+    const trimmedCustom = customTime?.trim();
     setProjects((prev) =>
       prev.map((p) => {
         if (p.id !== projectId) return p;
+        const nextUpdates = p.updates
+          .map((u) =>
+            u.id === updateId
+              ? {
+                  ...u,
+                  content,
+                  deadlineChange,
+                  imagesJson,
+                  createdAt: trimmedCustom ? trimmedCustom : u.createdAt,
+                  updatedAt: ts,
+                }
+              : u
+          )
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return {
           ...p,
-          updates: p.updates.map((u) =>
-            u.id === updateId
-              ? { ...u, content, deadlineChange, imagesJson, updatedAt: ts }
-              : u
-          ),
+          deadline: deadlineChange || p.deadline,
+          updates: nextUpdates,
         };
       })
     );
@@ -757,6 +829,8 @@ export default function App() {
               todos={todos}
               projects={projects}
               holidays={holidays}
+              week1Anchors={week1Anchors}
+              onSaveWeek1Anchors={handleSaveWeek1Anchors}
               onSaveEvent={handleSaveEvent}
               onDeleteEvent={handleDeleteEvent}
               onToggleTodoDone={handleToggleTodoDoneById}
@@ -814,11 +888,14 @@ export default function App() {
               projects={projects}
               memos={memos}
               quickItems={quickItems}
+              holidays={holidays}
+              week1Anchors={week1Anchors}
               onSaveEvent={handleSaveEvent}
               onDeleteEvent={handleDeleteEvent}
               onSaveTodo={handleSaveTodo}
               onDeleteTodo={handleDeleteTodo}
               onSaveProject={handleSaveProject}
+              onDeleteProject={handleDeleteProject}
               onAddProjectUpdate={handleAddProjectUpdate}
               onEditProjectUpdate={handleEditProjectUpdate}
               onDeleteProjectUpdate={handleDeleteProjectUpdate}
@@ -826,6 +903,7 @@ export default function App() {
               onDeleteMemo={handleDeleteMemo}
               onSaveQuickItem={handleSaveQuickItem}
               onDeleteQuickItem={handleDeleteQuickItem}
+              onApplyAiSetting={handleApplyAiSetting}
               onPreviewImage={(src, caption) => setLightbox({ src, caption })}
               onBusyChange={setModuleBusy}
               onToast={showToast}

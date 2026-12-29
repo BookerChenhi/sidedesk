@@ -106,6 +106,7 @@ export interface AiConfig {
   apiUrl: string;
   apiKey: string;
   model: string;
+  tavilyApiKey: string;
   supportsVision: boolean;
   enableWebSearch: boolean;
   enableLocalQuery: boolean;
@@ -127,10 +128,12 @@ export type AiOpAction = "create" | "update" | "delete";
 export type AiOpModule =
   | "event"
   | "todo"
+  | "project"
   | "project_update"
   | "project_info"
   | "project_summary"
   | "quick"
+  | "setting"
   | "memo";
 
 export interface AiOperation {
@@ -152,6 +155,7 @@ export interface AiOperation {
 export interface AiChatResponse {
   rawContent: string;
   usedWebSearch: boolean;
+  webSearchProvider?: string;
   webSearchError?: string | null;
   sources: WebSearchSource[];
 }
@@ -164,6 +168,7 @@ export interface AiChatMessage {
   factSummary?: string;
   clarification?: string;
   usedWebSearch?: boolean;
+  webSearchProvider?: string;
   webSearchError?: string | null;
   sources?: WebSearchSource[];
   operations?: AiOperation[];

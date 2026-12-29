@@ -60,6 +60,52 @@ export function eventMatchesDate(ev: CalendarEvent, dateStr: string): boolean {
   return false;
 }
 
+export function fmtLocalDate(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function getMondayOfDate(dateStr: string): Date {
+  const d = new Date(dateStr + "T00:00:00");
+  const offset = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - offset);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function getYearWeek1Monday(year: number, anchors: Record<string, string>): Date {
+  const custom = anchors[String(year)];
+  if (custom && /^\d{4}-\d{2}-\d{2}$/.test(custom)) {
+    return getMondayOfDate(custom);
+  }
+  // ISO 8601 default: week containing Jan 4
+  return getMondayOfDate(`${year}-01-04`);
+}
+
+export function getWeekInfo(
+  dateStr: string,
+  anchors: Record<string, string>
+): { year: number; week: number; mondayStr: string } {
+  const mon = getMondayOfDate(dateStr);
+  const monYear = mon.getFullYear();
+  const nextW1 = getYearWeek1Monday(monYear + 1, anchors);
+  const curW1 = getYearWeek1Monday(monYear, anchors);
+  const prevW1 = getYearWeek1Monday(monYear - 1, anchors);
+
+  let year = monYear;
+  let baseW1 = curW1;
+  if (mon.getTime() >= nextW1.getTime()) {
+    year = monYear + 1;
+    baseW1 = nextW1;
+  } else if (mon.getTime() < curW1.getTime()) {
+    year = monYear - 1;
+    baseW1 = prevW1;
+  }
+  const diffDays = Math.round((mon.getTime() - baseW1.getTime()) / 86400000);
+  const week = Math.floor(diffDays / 7) + 1;
+  return { year, week, mondayStr: fmtLocalDate(mon) };
+}
+
 export async function loadAllData(): Promise<AppSnapshot> {
   if (!isTauri()) {
     return {
@@ -133,11 +179,21 @@ export async function addProjectUpdate(
   projectId: string,
   content: string,
   deadlineChange: string,
-  imagesJson = "[]"
+  imagesJson = "[]",
+  customTime?: string
 ): Promise<ProjectUpdate> {
   if (!isTauri()) {
-    const ts = nowStr();
-    return { id, projectId, content, deadlineChange, imagesJson, createdAt: ts, updatedAt: ts };
+    const now = nowStr();
+    const created = customTime?.trim() || now;
+    return {
+      id,
+      projectId,
+      content,
+      deadlineChange,
+      imagesJson,
+      createdAt: created,
+      updatedAt: now,
+    };
   }
   return invoke<ProjectUpdate>("add_project_update", {
     id,
@@ -145,6 +201,7 @@ export async function addProjectUpdate(
     content,
     deadlineChange,
     imagesJson,
+    customTime: customTime?.trim() ? customTime.trim() : null,
   });
 }
 
@@ -152,10 +209,17 @@ export async function editProjectUpdate(
   id: string,
   content: string,
   deadlineChange: string,
-  imagesJson = "[]"
+  imagesJson = "[]",
+  customTime?: string
 ): Promise<void> {
   if (!isTauri()) return;
-  await invoke("edit_project_update", { id, content, deadlineChange, imagesJson });
+  await invoke("edit_project_update", {
+    id,
+    content,
+    deadlineChange,
+    imagesJson,
+    customTime: customTime?.trim() ? customTime.trim() : null,
+  });
 }
 
 export async function deleteProjectUpdate(id: string): Promise<void> {
@@ -286,9 +350,10 @@ export async function setAutostartEnabled(enabled: boolean): Promise<void> {
 export async function getAiConfig(): Promise<AiConfig> {
   if (!isTauri()) {
     return {
-      apiUrl: "https://api.openai.com/v1",
+      apiUrl: "https://openrouter.ai/api/v1",
       apiKey: "",
-      model: "gpt-4o-mini",
+      model: "nvidia/nemotron-3-super-120b-a12b:free",
+      tavilyApiKey: "",
       supportsVision: true,
       enableWebSearch: true,
       enableLocalQuery: true,
@@ -307,6 +372,13 @@ export async function testAiConnection(config: AiConfig): Promise<AiTestResult> 
     return { ok: false, latencyMs: 0, message: "浏览器预览模式不支持直接测试，请在桌面版运行" };
   }
   return invoke<AiTestResult>("test_ai_connection", { config });
+}
+
+export async function testTavilySearch(tavilyApiKey: string): Promise<AiTestResult> {
+  if (!isTauri()) {
+    return { ok: false, latencyMs: 0, message: "浏览器预览模式不支持直接测试，请在桌面版运行" };
+  }
+  return invoke<AiTestResult>("test_tavily_search", { tavilyApiKey });
 }
 
 export async function sendAiChat(request: {

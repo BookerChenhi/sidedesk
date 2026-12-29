@@ -12,6 +12,7 @@ pub struct AiConfig {
     pub api_url: String,
     pub api_key: String,
     pub model: String,
+    pub tavily_api_key: String,
     pub supports_vision: bool,
     pub enable_web_search: bool,
     pub enable_local_query: bool,
@@ -57,30 +58,47 @@ pub struct AiChatRequest {
 pub struct AiChatResponse {
     pub raw_content: String,
     pub used_web_search: bool,
+    pub web_search_provider: String, // "tavily" | "duckduckgo" | ""
     pub web_search_error: Option<String>,
     pub sources: Vec<WebSearchSource>,
 }
 
-/// API key is stored in a dedicated local file excluded from ZIP backups, logs, and chat history.
-pub fn read_api_key(data_dir: &Path) -> String {
-    fs::read_to_string(data_dir.join("ai_secret.key"))
+/// API keys are stored in dedicated local secret files excluded from ZIP backups, logs, and chat history.
+pub fn read_secret_file(data_dir: &Path, filename: &str) -> String {
+    fs::read_to_string(data_dir.join(filename))
         .unwrap_or_default()
         .trim()
         .to_string()
 }
 
-pub fn write_api_key(data_dir: &Path, key: &str) -> Result<(), String> {
+pub fn write_secret_file(data_dir: &Path, filename: &str, key: &str) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let trimmed = key.trim();
-    let path = data_dir.join("ai_secret.key");
+    let path = data_dir.join(filename);
     if trimmed.is_empty() {
         if path.exists() {
             let _ = fs::remove_file(path);
         }
     } else {
-        fs::write(path, trimmed).map_err(|e| format!("保存 API Key 失败: {e}"))?;
+        fs::write(path, trimmed).map_err(|e| format!("保存密钥失败: {e}"))?;
     }
     Ok(())
+}
+
+pub fn read_api_key(data_dir: &Path) -> String {
+    read_secret_file(data_dir, "ai_secret.key")
+}
+
+pub fn write_api_key(data_dir: &Path, key: &str) -> Result<(), String> {
+    write_secret_file(data_dir, "ai_secret.key", key)
+}
+
+pub fn read_tavily_key(data_dir: &Path) -> String {
+    read_secret_file(data_dir, "tavily_secret.key")
+}
+
+pub fn write_tavily_key(data_dir: &Path, key: &str) -> Result<(), String> {
+    write_secret_file(data_dir, "tavily_secret.key", key)
 }
 
 fn build_endpoint(base: &str) -> Result<String, String> {
@@ -101,7 +119,7 @@ fn build_endpoint(base: &str) -> Result<String, String> {
 fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SideDesk/1.1")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SideDesk/1.2")
         .build()
         .map_err(|e| format!("初始化网络客户端失败: {e}"))
 }
@@ -122,7 +140,7 @@ pub async fn test_connection(config: &AiConfig) -> AiTestResult {
         return AiTestResult {
             ok: false,
             latency_ms: 0,
-            message: "请先填写 API Key".into(),
+            message: "请先填写模型 API Key".into(),
         };
     }
     if config.model.trim().is_empty() {
@@ -168,7 +186,7 @@ pub async fn test_connection(config: &AiConfig) -> AiTestResult {
                 AiTestResult {
                     ok: true,
                     latency_ms,
-                    message: format!("连接成功（耗时 {} ms）", latency_ms),
+                    message: format!("模型连接成功（耗时 {} ms）", latency_ms),
                 }
             } else if status.as_u16() == 401 || status.as_u16() == 403 {
                 AiTestResult {
@@ -204,6 +222,94 @@ pub async fn test_connection(config: &AiConfig) -> AiTestResult {
                 message: msg,
             }
         }
+    }
+}
+
+/// Calls Tavily Search API with search_depth strictly fixed to "basic" (1 credit/call, never auto_parameters).
+pub async fn run_tavily_search(
+    tavily_key: &str,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<WebSearchSource>, String> {
+    let key = tavily_key.trim();
+    if key.is_empty() {
+        return Err("未配置 Tavily API Key".into());
+    }
+    let client = build_http_client(20)?;
+    let body = json!({
+        "query": query.trim(),
+        "search_depth": "basic",
+        "max_results": max_results
+    });
+
+    let resp = client
+        .post("https://api.tavily.com/search")
+        .bearer_auth(key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "Tavily 搜索请求超时".to_string()
+            } else {
+                format!("Tavily 网络连接失败: {e}")
+            }
+        })?;
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err("Tavily API Key 无效或额度已用尽".into());
+        }
+        let brief: String = text.chars().take(180).collect();
+        return Err(format!("Tavily 搜索失败（HTTP {}）：{}", status.as_u16(), brief));
+    }
+
+    let data: Value =
+        serde_json::from_str(&text).map_err(|e| format!("解析 Tavily 返回数据失败: {e}"))?;
+    let mut results = Vec::new();
+    if let Some(arr) = data.get("results").and_then(|v| v.as_array()) {
+        for item in arr.iter().take(max_results) {
+            let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let url = item.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let content = item.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !url.is_empty() {
+                results.push(WebSearchSource {
+                    title: if title.is_empty() { url.to_string() } else { title.to_string() },
+                    url: url.to_string(),
+                    snippet: content.chars().take(500).collect(),
+                });
+            }
+        }
+    }
+    Ok(results)
+}
+
+pub async fn test_tavily_connection(tavily_key: &str) -> AiTestResult {
+    let start = Instant::now();
+    if tavily_key.trim().is_empty() {
+        return AiTestResult {
+            ok: false,
+            latency_ms: 0,
+            message: "请先填写 Tavily API Key".into(),
+        };
+    }
+    match run_tavily_search(tavily_key, "2026 中国法定节假日", 2).await {
+        Ok(list) => AiTestResult {
+            ok: true,
+            latency_ms: start.elapsed().as_millis(),
+            message: format!(
+                "Tavily 搜索测试成功，返回 {} 条结果（耗时 {} ms，已锁定 basic 模式）",
+                list.len(),
+                start.elapsed().as_millis()
+            ),
+        },
+        Err(err) => AiTestResult {
+            ok: false,
+            latency_ms: start.elapsed().as_millis(),
+            message: err,
+        },
     }
 }
 
@@ -252,7 +358,7 @@ fn decode_ddg_href(raw: &str) -> String {
     }
 }
 
-pub async fn run_web_search(query: &str) -> Result<Vec<WebSearchSource>, String> {
+pub async fn run_duckduckgo_fallback(query: &str) -> Result<Vec<WebSearchSource>, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(vec![]);
@@ -268,9 +374,9 @@ pub async fn run_web_search(query: &str) -> Result<Vec<WebSearchSource>, String>
         .await
         .map_err(|e| {
             if e.is_timeout() {
-                "联网查询超时".to_string()
+                "内置联网搜索超时（建议填写 Tavily API Key 获得更快更稳定的搜索）".to_string()
             } else {
-                format!("联网查询失败: {e}")
+                format!("内置联网搜索失败: {e}")
             }
         })?;
 
@@ -333,7 +439,7 @@ pub async fn run_web_search(query: &str) -> Result<Vec<WebSearchSource>, String>
 pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiChatResponse, String> {
     let endpoint = build_endpoint(&config.api_url)?;
     if config.api_key.trim().is_empty() {
-        return Err("请先在右上角「API 设置」中配置 API Key".into());
+        return Err("请先在右上角「API 设置」中配置模型 API Key".into());
     }
     if config.model.trim().is_empty() {
         return Err("请先在右上角「API 设置」中填写模型名称".into());
@@ -342,22 +448,40 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
         return Err("当前模型未开启「支持图片识别」，请在 API 设置中更换支持视觉能力的模型并开启图片识别，或改为粘贴文字。".into());
     }
 
-    // Optional web search when requested and enabled
+    // Step 1: Optional web search (Prefer Tavily basic if configured; gracefully degrade on any error)
     let mut sources: Vec<WebSearchSource> = Vec::new();
     let mut used_web_search = false;
+    let mut web_search_provider = String::new();
     let mut web_search_error: Option<String> = None;
 
-    if req.use_web_search && config.enable_web_search && !req.prompt.trim().is_empty() {
-        match run_web_search(&req.prompt).await {
-            Ok(found) if !found.is_empty() => {
-                used_web_search = true;
-                sources = found;
+    if req.use_web_search && !req.prompt.trim().is_empty() {
+        if !config.tavily_api_key.trim().is_empty() {
+            match run_tavily_search(&config.tavily_api_key, &req.prompt, 5).await {
+                Ok(found) if !found.is_empty() => {
+                    used_web_search = true;
+                    web_search_provider = "tavily".to_string();
+                    sources = found;
+                }
+                Ok(_) => {
+                    web_search_error = Some("Tavily 未搜到相关公开网页，已自动退回模型直接回答。".into());
+                }
+                Err(err) => {
+                    web_search_error = Some(format!("{}（已自动退回模型直接回答）", err));
+                }
             }
-            Ok(_) => {
-                web_search_error = Some("联网未检索到直接匹配的公开网页结果，已回退为模型直接回答。".into());
-            }
-            Err(err) => {
-                web_search_error = Some(err);
+        } else {
+            match run_duckduckgo_fallback(&req.prompt).await {
+                Ok(found) if !found.is_empty() => {
+                    used_web_search = true;
+                    web_search_provider = "duckduckgo".to_string();
+                    sources = found;
+                }
+                Ok(_) => {
+                    web_search_error = Some("内置搜索未匹配到网页结果（建议在 API 设置填入 Tavily Key 获得更稳定搜索），已退回模型直接回答。".into());
+                }
+                Err(err) => {
+                    web_search_error = Some(format!("{}（已退回模型直接回答）", err));
+                }
             }
         }
     }
@@ -366,41 +490,43 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
         r#"你是 SideDesk 桌面办公工具的内置 AI 助手。今天是 {today}（{weekday}）。
 
 你的核心职责：
-1. 识别用户粘贴的聊天记录、截图或直接指令中的日程、待办、项目更新、项目信息、总结&备注、快捷入口、备忘。
-2. 回答用户关于当前工具本地数据的查询（只基于下面提供的本地数据，严禁编造不存在的日程、待办或项目）。
-3. 如果提供了联网搜索结果，请清晰区分「事实来源信息」和「你的整理总结」，不要捏造来源链接。
-4. 绝不假装已经执行了任何数据修改——所有新增、修改、删除必须生成结构化的操作计划供用户预览确认。
+1. 识别用户粘贴的聊天记录、截图或直接指令中的日程、待办、项目、项目更新、项目信息、总结&备注、快捷入口、软件设置。
+2. 回答用户关于当前工具本地数据的查询（只基于下面提供的本地数据，严禁编造不存在的日程、待办、项目或周别）。
+3. 如果提供了联网搜索资料，请根据搜到的内容回答并标明 [1][2] 引用编号；资料里没有的直说不知道；清晰区分「事实来源摘要」与「AI 整理总结」。
+4. 绝不绕过用户确认直接修改数据——所有新增、修改、删除必须生成结构化的操作计划供用户预览确认。
 
-【极其重要的输出格式要求】
-请始终输出一个合法的 JSON 对象（不要在 JSON 外面加额外解释，直接输出 JSON 或使用 ```json ... ``` 包裹）：
+【输出格式要求】
+请始终输出一个合法的 JSON 对象（可直接输出 JSON 或用 ```json ... ``` 包裹）：
 {{
-  "answer": "给用户的清晰中文回复（纯问答时直接回答；有操作计划时简述识别到的事项；如检测到多个重名对象无法唯一确定时，请明确列出候选项并请用户补充）",
+  "answer": "给用户的清晰中文回复（引用联网资料时标 [1][2]）",
   "factSummary": "若使用了联网查询，在此简述查到的客观事实；否则留空字符串",
   "clarification": "若操作对象不唯一或缺少必要信息（如多个同名会议），在此写出需要用户确认的问题；否则留空字符串",
   "operations": [
     {{
       "action": "create" | "update" | "delete",
-      "module": "event" | "todo" | "project_update" | "project_info" | "project_summary" | "quick" | "memo",
-      "targetId": "修改或删除时必须填写本地数据中对应的真实 id；新增项目更新/项目信息/总结备注时填写对应项目 id；完全新建留空字符串",
-      "targetName": "操作对象简短名称，例如：部门周会 / 发送EC报告 / 项目名",
-      "beforeSummary": "修改或删除前的完整原内容摘要（新增时留空字符串）",
-      "afterSummary": "新增或修改后的完整内容摘要（删除时留空字符串）",
-      "impactScope": "简述影响范围，例如：将修改日历与今日共享列表中的该日程",
-      "needsStrongConfirm": true 或 false（删除操作、修改已有重要内容时必须为 true）,
+      "module": "event" | "todo" | "project" | "project_update" | "project_info" | "project_summary" | "quick" | "setting" | "memo",
+      "targetId": "修改或删除时填写本地数据中对应的真实 id；新增项目更新/项目信息/总结备注时填写对应 projectId；新建留空",
+      "targetName": "操作对象简短名称",
+      "beforeSummary": "修改或删除前的完整原内容摘要（新增时留空）",
+      "afterSummary": "新增或修改后的完整内容摘要（删除时留空）",
+      "impactScope": "简述影响范围",
+      "needsStrongConfirm": true 或 false（删除操作、修改已有重要内容时为 true）,
       "payload": {{
         // 根据 module 提供对应字段：
-        // event: {{ "title": "", "date": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM", "location": "", "notes": "", "done": false }}
+        // event: {{ "title": "", "date": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM", "location": "", "notes": "", "repeatRule": "none|daily|weekly|monthly|yearly", "done": false }}
         // todo: {{ "title": "", "isToday": true, "done": false, "important": false, "dueDate": "YYYY-MM-DD或空", "notes": "" }}
-        // project_update: {{ "projectId": "", "projectName": "", "updateId": "修改/删除某条更新时填", "content": "", "deadlineChange": "YYYY-MM-DD或空" }}
-        // project_info / project_summary: {{ "projectId": "", "projectName": "", "mode": "append" | "replace" | "remove_text", "content": "要追加、替换或删除的文字内容" }}
-        // quick: {{ "name": "", "category": "软件|文件夹|网址|命令/常用语", "target": "", "badge": "" }}
+        // project: {{ "name": "", "status": "进行中|已完成|已暂停", "deadline": "YYYY-MM-DD或空", "pinned": false, "accent": "#2D8894" }}
+        // project_update: {{ "projectId": "", "projectName": "", "updateId": "修改/删除某条更新时填", "content": "", "deadlineChange": "YYYY-MM-DD或空", "createdAt": "可选自定义时间 YYYY-MM-DD HH:MM，不改留空" }}
+        // project_info / project_summary: {{ "projectId": "", "projectName": "", "mode": "append|replace|remove_text", "content": "" }}
+        // quick: {{ "name": "", "category": "软件|文件夹|网址|命令/常用语", "target": "路径/网址/支持多行文本", "badge": "", "colorId": "blue|green|teal|purple|amber|rose" }}
+        // setting: {{ "themeId": "paper|sage|mist|apricot|lilac|charcoal", "alwaysOnTop": true, "clickOutsideCollapse": true, "week1AnchorYear": "2026", "week1AnchorDate": "YYYY-MM-DD" }}
         // memo: {{ "title": "", "content": "" }}
       }}
     }}
   ]
 }}
 
-如果用户只是普通提问、查询信息，不需要修改数据，请让 "operations": []。
+如果用户只是普通提问、查询信息，请让 "operations": []。
 日期请一律换算为具体 YYYY-MM-DD（参考今天是 {today}）。"#,
         today = req.today_date,
         weekday = req.weekday
@@ -419,16 +545,19 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
         let web_text = sources
             .iter()
             .enumerate()
-            .map(|(i, s)| format!("[{}] {}\n链接：{}\n摘要：{}", i + 1, s.title, s.url, s.snippet))
+            .map(|(i, s)| format!("[{}] {}\n{}\n{}", i + 1, s.title, s.url, s.snippet))
             .collect::<Vec<_>>()
             .join("\n\n");
         messages.push(json!({
             "role": "system",
-            "content": format!("【联网搜索参考资料】\n{}", web_text)
+            "content": format!(
+                "【联网搜索资料（来源：{}），请根据下面搜到的资料回答问题，引用时标 [1][2] 编号，资料里没有的直说不知道】\n\n{}",
+                if web_search_provider == "tavily" { "Tavily" } else { "公开搜索" },
+                web_text
+            )
         }));
     }
 
-    // Recent conversation turns (text only, bounded)
     for h in req.history.iter().rev().take(6).rev() {
         messages.push(json!({
             "role": h.role,
@@ -436,7 +565,6 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
         }));
     }
 
-    // Current user message (text or multimodal with images)
     if req.images.is_empty() {
         messages.push(json!({
             "role": "user",
@@ -528,6 +656,7 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
     Ok(AiChatResponse {
         raw_content: content,
         used_web_search,
+        web_search_provider,
         web_search_error,
         sources,
     })

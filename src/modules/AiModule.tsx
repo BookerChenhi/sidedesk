@@ -28,6 +28,7 @@ import type {
   AiOpModule,
   AiOperation,
   CalendarEvent,
+  HolidayItem,
   MemoItem,
   ProjectItem,
   QuickCategory,
@@ -36,11 +37,13 @@ import type {
 } from "../types";
 import {
   getAiConfig,
+  getWeekInfo,
   nowStr,
   openExternalUrl,
   saveAiConfig,
   sendAiChat,
   testAiConnection,
+  testTavilySearch,
   todayStr,
   uid,
   weekdayStr,
@@ -52,35 +55,47 @@ interface AiModuleProps {
   projects: ProjectItem[];
   memos: MemoItem[];
   quickItems: QuickItem[];
+  holidays: HolidayItem[];
+  week1Anchors: Record<string, string>;
   onSaveEvent: (ev: CalendarEvent) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
   onSaveTodo: (todo: TodoItem) => Promise<void>;
   onDeleteTodo: (id: string) => Promise<void>;
   onSaveProject: (proj: ProjectItem) => Promise<void>;
+  onDeleteProject: (id: string) => Promise<void>;
   onAddProjectUpdate: (
     projectId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => Promise<void>;
   onEditProjectUpdate: (
     projectId: string,
     updateId: string,
     content: string,
     deadlineChange: string,
-    imagesJson: string
+    imagesJson: string,
+    customTime?: string
   ) => Promise<void>;
   onDeleteProjectUpdate: (projectId: string, updateId: string) => Promise<void>;
   onSaveMemo: (memo: MemoItem) => Promise<void>;
   onDeleteMemo: (id: string) => Promise<void>;
   onSaveQuickItem: (item: QuickItem) => Promise<void>;
   onDeleteQuickItem: (id: string) => Promise<void>;
+  onApplyAiSetting: (patch: Record<string, unknown>) => Promise<void>;
   onPreviewImage: (src: string, caption?: string) => void;
   onBusyChange?: (busy: boolean) => void;
   onToast: (msg: string) => void;
 }
 
 const API_PRESETS = [
+  {
+    name: "OpenRouter (Nemotron)",
+    url: "https://openrouter.ai/api/v1",
+    model: "nvidia/nemotron-3-super-120b-a12b:free",
+    vision: false,
+  },
   { name: "DeepSeek", url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: false },
   {
     name: "通义千问",
@@ -111,10 +126,12 @@ const API_PRESETS = [
 const MODULE_LABELS: Record<AiOpModule, string> = {
   event: "日程",
   todo: "待办",
+  project: "项目",
   project_update: "项目更新",
   project_info: "项目信息",
   project_summary: "总结&备注",
   quick: "快捷入口",
+  setting: "软件设置",
   memo: "备忘",
 };
 
@@ -167,10 +184,12 @@ function parseAiJsonResponse(raw: string): {
               [
                 "event",
                 "todo",
+                "project",
                 "project_update",
                 "project_info",
                 "project_summary",
                 "quick",
+                "setting",
                 "memo",
               ].includes(String(op.module))
                 ? String(op.module)
@@ -220,11 +239,14 @@ export const AiModule: React.FC<AiModuleProps> = ({
   projects,
   memos,
   quickItems,
+  holidays,
+  week1Anchors,
   onSaveEvent,
   onDeleteEvent,
   onSaveTodo,
   onDeleteTodo,
   onSaveProject,
+  onDeleteProject,
   onAddProjectUpdate,
   onEditProjectUpdate,
   onDeleteProjectUpdate,
@@ -232,23 +254,30 @@ export const AiModule: React.FC<AiModuleProps> = ({
   onDeleteMemo,
   onSaveQuickItem,
   onDeleteQuickItem,
+  onApplyAiSetting,
   onPreviewImage,
   onBusyChange,
   onToast,
 }) => {
   const [config, setConfig] = useState<AiConfig>({
-    apiUrl: "https://api.openai.com/v1",
+    apiUrl: "https://openrouter.ai/api/v1",
     apiKey: "",
-    model: "gpt-4o-mini",
-    supportsVision: true,
+    model: "nvidia/nemotron-3-super-120b-a12b:free",
+    tavilyApiKey: "",
+    supportsVision: false,
     enableWebSearch: true,
     enableLocalQuery: true,
   });
   const [configDraft, setConfigDraft] = useState<AiConfig>(config);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showTavilyKey, setShowTavilyKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingTavily, setTestingTavily] = useState(false);
+  const [tavilyTestResult, setTavilyTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
 
   const [useWeb, setUseWeb] = useState(true);
   const [useLocal, setUseLocal] = useState(true);
@@ -315,13 +344,19 @@ export const AiModule: React.FC<AiModuleProps> = ({
   const buildLocalContext = (queryText: string): string => {
     const today = todayStr();
     const q = queryText.toLowerCase();
+    const weekInfo = getWeekInfo(today, week1Anchors);
+
+    const upcomingHolidays = holidays
+      .filter((h) => h.date >= today)
+      .slice(0, 12)
+      .map((h) => `- ${h.date} [${h.kind === "rest" ? "放假" : "调休上班"}] ${h.fullName || h.name}`);
 
     const relevantEvents = events
       .filter((e) => e.date >= today || (q && e.title.toLowerCase().includes(q)))
       .slice(0, 25)
       .map(
         (e) =>
-          `- [id:${e.id}] ${e.date} ${e.startTime}-${e.endTime} ${e.title}${e.location ? ` (${e.location})` : ""} [${e.done ? "已完成" : "未完成"}]`
+          `- [id:${e.id}] ${e.date} ${e.startTime}-${e.endTime} ${e.title}${e.location ? ` (${e.location})` : ""}${e.repeatRule !== "none" ? ` [重复:${e.repeatRule}]` : ""} [${e.done ? "已完成" : "未完成"}]`
       );
 
     const activeTodos = todos
@@ -344,18 +379,23 @@ export const AiModule: React.FC<AiModuleProps> = ({
         .slice(0, 4)
         .map((u) => `    * [updateId:${u.id}] ${u.createdAt}: ${stripHtml(u.content).slice(0, 120)}`)
         .join("\n");
-      return `- [projectId:${p.id}] ${p.name} | 状态:${p.status} | 截止:${p.deadline || "无"}\n  项目信息:${info || "无"}\n  总结备注:${summary || "无"}${recentUpds ? `\n  最近更新:\n${recentUpds}` : ""}`;
+      return `- [projectId:${p.id}] ${p.name} | 状态:${p.status}${p.pinned ? " | 置顶" : ""} | 截止:${p.deadline || "无"}\n  项目信息:${info || "无"}\n  总结备注:${summary || "无"}${recentUpds ? `\n  最近更新:\n${recentUpds}` : ""}`;
     });
 
     const quickLines = quickItems
       .slice(0, 25)
-      .map((item) => `- [id:${item.id}] (${item.category}) ${item.name} -> ${item.target}`);
+      .map(
+        (item) =>
+          `- [id:${item.id}] (${item.category}/${item.colorId}) ${item.name} -> ${item.target.replace(/\n/g, "\\n").slice(0, 100)}`
+      );
 
     const memoLines = memos
       .slice(0, 12)
       .map((m) => `- [id:${m.id}] ${m.title}: ${stripHtml(m.contentHtml).slice(0, 100)}`);
 
     return [
+      `【当前周别】今天 ${today}（${weekdayStr()}），按当前日历周别设置为 ${weekInfo.year} 年第 ${weekInfo.week} 周（W${weekInfo.week}，本周一 ${weekInfo.mondayStr}）`,
+      upcomingHolidays.length > 0 ? `【近期法定节假日/调休】\n${upcomingHolidays.join("\n")}` : "",
       `【日程 (${relevantEvents.length})】\n${relevantEvents.join("\n") || "无"}`,
       `【未完成待办 (${activeTodos.length})】\n${activeTodos.join("\n") || "无"}`,
       `【近期已完成待办 (${recentDoneTodos.length})】\n${recentDoneTodos.join("\n") || "无"}`,
@@ -457,6 +497,14 @@ export const AiModule: React.FC<AiModuleProps> = ({
             const matches = todos.filter((t) => t.title.includes(op.targetName));
             if (matches.length === 1) return { ...op, targetId: matches[0].id };
             if (matches.length > 1) return { ...op, needsStrongConfirm: true };
+          } else if (op.module === "project") {
+            const matches = projects.filter((p) => p.name.includes(op.targetName));
+            if (matches.length === 1) return { ...op, targetId: matches[0].id };
+            if (matches.length > 1) return { ...op, needsStrongConfirm: true };
+          } else if (op.module === "quick") {
+            const matches = quickItems.filter((item) => item.name.includes(op.targetName));
+            if (matches.length === 1) return { ...op, targetId: matches[0].id };
+            if (matches.length > 1) return { ...op, needsStrongConfirm: true };
           }
         }
         return op;
@@ -469,6 +517,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
         factSummary: parsed.factSummary,
         clarification: parsed.clarification,
         usedWebSearch: resp.usedWebSearch,
+        webSearchProvider: resp.webSearchProvider,
         webSearchError: resp.webSearchError,
         sources: resp.sources,
         operations: enrichedOps,
@@ -509,11 +558,12 @@ export const AiModule: React.FC<AiModuleProps> = ({
       return todos.map((t) => ({ id: t.id, label: `${t.isToday ? "[今日]" : "[长期]"} ${t.title}` }));
     }
     if (
+      op.module === "project" ||
       op.module === "project_update" ||
       op.module === "project_info" ||
       op.module === "project_summary"
     ) {
-      return projects.map((p) => ({ id: p.id, label: p.name }));
+      return projects.map((p) => ({ id: p.id, label: `[${p.status}] ${p.name}` }));
     }
     if (op.module === "quick") {
       return quickItems.map((q) => ({ id: q.id, label: `[${q.category}] ${q.name}` }));
@@ -530,6 +580,12 @@ export const AiModule: React.FC<AiModuleProps> = ({
     const today = todayStr();
 
     if (op.module === "event") {
+      const validRepeat = ["none", "daily", "weekly", "monthly", "yearly"].includes(
+        String(p.repeatRule)
+      )
+        ? (String(p.repeatRule) as CalendarEvent["repeatRule"])
+        : undefined;
+
       if (op.action === "delete") {
         const target =
           events.find((e) => e.id === op.targetId) ||
@@ -550,6 +606,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
           startTime: String(p.startTime ?? existing.startTime),
           endTime: String(p.endTime ?? existing.endTime),
           location: String(p.location ?? existing.location),
+          repeatRule: validRepeat ?? existing.repeatRule,
           notesHtml:
             p.notes !== undefined ? escapeHtml(String(p.notes)) : existing.notesHtml,
           done: typeof p.done === "boolean" ? p.done : existing.done,
@@ -566,7 +623,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
         endTime: String(p.endTime || "15:00"),
         location: String(p.location || ""),
         notesHtml: p.notes ? escapeHtml(String(p.notes)) : "",
-        repeatRule: "none",
+        repeatRule: validRepeat ?? "none",
         done: Boolean(p.done),
         createdAt: ts,
         updatedAt: ts,
@@ -622,6 +679,57 @@ export const AiModule: React.FC<AiModuleProps> = ({
       return;
     }
 
+    if (op.module === "project") {
+      const validStatus = ["进行中", "已完成", "已暂停"].includes(String(p.status))
+        ? (String(p.status) as ProjectItem["status"])
+        : undefined;
+
+      if (op.action === "delete") {
+        const target =
+          projects.find((x) => x.id === (String(p.projectId || "") || op.targetId)) ||
+          projects.find((x) => op.targetName && x.name === op.targetName);
+        if (!target) throw new Error(`未找到要删除的项目「${op.targetName}」，请先在下方选择目标`);
+        await onDeleteProject(target.id);
+        return;
+      }
+      if (op.action === "update") {
+        const existing =
+          projects.find((x) => x.id === (String(p.projectId || "") || op.targetId)) ||
+          projects.find(
+            (x) =>
+              (p.projectName && x.name.includes(String(p.projectName))) ||
+              (op.targetName && x.name.includes(op.targetName))
+          );
+        if (!existing) throw new Error(`未找到要修改的项目「${op.targetName}」，请先选择目标`);
+        await onSaveProject({
+          ...existing,
+          name: String(p.name ?? existing.name),
+          status: validStatus ?? existing.status,
+          deadline: p.deadline !== undefined ? String(p.deadline) : existing.deadline,
+          pinned: typeof p.pinned === "boolean" ? p.pinned : existing.pinned,
+          accent: p.accent ? String(p.accent) : existing.accent,
+          updatedAt: ts,
+        });
+        return;
+      }
+      // create project
+      await onSaveProject({
+        id: uid("proj"),
+        name: String(p.name || p.title || op.targetName || op.afterSummary || "新建项目"),
+        status: validStatus ?? "进行中",
+        pinned: Boolean(p.pinned),
+        accent: String(p.accent || "#2D8894"),
+        deadline: String(p.deadline || ""),
+        infoHtml: p.info ? escapeHtml(String(p.info)) : "",
+        summaryHtml: p.summary ? escapeHtml(String(p.summary)) : "",
+        createdAt: ts,
+        updatedAt: ts,
+        sortOrder: projects.length,
+        updates: [],
+      });
+      return;
+    }
+
     if (op.module === "project_update") {
       const projId = String(p.projectId || op.targetId || "");
       const proj =
@@ -632,6 +740,9 @@ export const AiModule: React.FC<AiModuleProps> = ({
             (op.targetName && x.name.includes(op.targetName))
         );
       if (!proj) throw new Error(`未找到对应项目，请在预览卡片中选择目标项目`);
+
+      const customTime =
+        p.createdAt && String(p.createdAt).trim() ? String(p.createdAt).trim() : undefined;
 
       if (op.action === "delete") {
         const updId = String(p.updateId || "");
@@ -649,7 +760,8 @@ export const AiModule: React.FC<AiModuleProps> = ({
           targetUpd.id,
           String(p.content || op.afterSummary || targetUpd.content),
           String(p.deadlineChange ?? targetUpd.deadlineChange),
-          targetUpd.imagesJson || "[]"
+          targetUpd.imagesJson || "[]",
+          customTime
         );
         return;
       }
@@ -657,7 +769,8 @@ export const AiModule: React.FC<AiModuleProps> = ({
         proj.id,
         String(p.content || op.afterSummary || ""),
         String(p.deadlineChange || ""),
-        "[]"
+        "[]",
+        customTime
       );
       return;
     }
@@ -691,6 +804,12 @@ export const AiModule: React.FC<AiModuleProps> = ({
     }
 
     if (op.module === "quick") {
+      const validColor = ["blue", "green", "teal", "purple", "amber", "rose"].includes(
+        String(p.colorId)
+      )
+        ? String(p.colorId)
+        : undefined;
+
       if (op.action === "delete") {
         const target =
           quickItems.find((q) => q.id === op.targetId) ||
@@ -710,6 +829,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
           category: (p.category as QuickCategory) || existing.category,
           target: String(p.target ?? existing.target),
           badge: String(p.badge ?? existing.badge),
+          colorId: validColor ?? existing.colorId,
         });
         return;
       }
@@ -722,10 +842,15 @@ export const AiModule: React.FC<AiModuleProps> = ({
           : "网址") as QuickCategory,
         target: String(p.target || op.afterSummary || ""),
         badge: String(p.badge || name.slice(0, 2)),
-        colorId: "amber",
+        colorId: validColor ?? "amber",
         shortcut: "",
         sortOrder: quickItems.length,
       });
+      return;
+    }
+
+    if (op.module === "setting") {
+      await onApplyAiSetting(p);
       return;
     }
 
@@ -848,7 +973,8 @@ export const AiModule: React.FC<AiModuleProps> = ({
     setUseLocal(configDraft.enableLocalQuery);
     setShowConfigModal(false);
     setTestResult(null);
-    onToast("AI 配置已保存（API Key 仅保存在本机，不随备份导出）");
+    setTavilyTestResult(null);
+    onToast("AI 配置已保存（所有 API Key 仅保存在本机，不随备份导出）");
   };
 
   const handleTestConn = async () => {
@@ -857,6 +983,14 @@ export const AiModule: React.FC<AiModuleProps> = ({
     const res = await testAiConnection(configDraft);
     setTestResult({ ok: res.ok, message: res.message });
     setTesting(false);
+  };
+
+  const handleTestTavily = async () => {
+    setTestingTavily(true);
+    setTavilyTestResult(null);
+    const res = await testTavilySearch(configDraft.tavilyApiKey);
+    setTavilyTestResult({ ok: res.ok, message: res.message });
+    setTestingTavily(false);
   };
 
   const handleConfirmQuickSave = async () => {
@@ -957,6 +1091,11 @@ export const AiModule: React.FC<AiModuleProps> = ({
           <button
             type="button"
             onClick={() => setUseWeb((v) => !v)}
+            title={
+              config.tavilyApiKey.trim()
+                ? "已配置 Tavily Search API（basic 模式，1 credit/次）"
+                : "未配置 Tavily Key，将使用公开搜索（可在 API 设置中配置 Tavily）"
+            }
             className="px-2.5 py-1 rounded-full border font-medium flex items-center gap-1 cursor-pointer transition-colors"
             style={
               useWeb
@@ -964,7 +1103,8 @@ export const AiModule: React.FC<AiModuleProps> = ({
                 : { background: "var(--sd-card)", borderColor: "var(--sd-border)", color: "var(--sd-text-3)" }
             }
           >
-            <Globe className="w-3.5 h-3.5" /> 联网查询
+            <Globe className="w-3.5 h-3.5" />
+            <span>{config.tavilyApiKey.trim() ? "联网 (Tavily)" : "联网查询"}</span>
           </button>
         </div>
 
@@ -984,6 +1124,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
             onClick={() => {
               setConfigDraft(config);
               setTestResult(null);
+              setTavilyTestResult(null);
               setShowConfigModal(true);
             }}
             className="px-2.5 py-1 rounded-lg border font-medium flex items-center gap-1 hover:opacity-85 cursor-pointer"
@@ -1111,7 +1252,12 @@ export const AiModule: React.FC<AiModuleProps> = ({
                           style={{ background: "var(--sd-tint-cal)", borderColor: "var(--sd-tab-cal-bd)" }}
                         >
                           <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--sd-cal)" }}>
-                            <Globe className="w-3.5 h-3.5" /> 已使用联网查询（参考来源）
+                            <Globe className="w-3.5 h-3.5" />
+                            <span>
+                              已使用联网查询（
+                              {msg.webSearchProvider === "tavily" ? "Tavily 搜索" : "公开搜索"} ·
+                              参考来源）
+                            </span>
                           </div>
                           {msg.factSummary && (
                             <div className="leading-relaxed" style={{ color: "var(--sd-text-2)" }}>
@@ -1198,6 +1344,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
                             const candidates = getCandidateTargets(op);
                             const needsPicker =
                               op.status !== "executed" &&
+                              op.module !== "setting" &&
                               ((op.action !== "create" && !op.targetId) ||
                                 ((op.module === "project_update" ||
                                   op.module === "project_info" ||
@@ -1531,12 +1678,17 @@ export const AiModule: React.FC<AiModuleProps> = ({
               onChange={(e) => setPrompt(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
                   e.preventDefault();
                   void handleSend();
                 }
               }}
-              placeholder="输入指令、粘贴聊天记录，或 Ctrl+V 粘贴多张截图…（Ctrl+Enter 发送）"
+              placeholder="输入指令、粘贴聊天记录，或 Ctrl+V 粘贴多张截图…（Enter 发送，Shift+Enter 换行）"
               className="w-full px-3 py-2 rounded-xl border text-xs leading-relaxed outline-none resize-none"
               style={{
                 background: "var(--sd-input-bg)",
@@ -1564,7 +1716,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
               type="button"
               disabled={sending || (!prompt.trim() && pendingImages.length === 0)}
               onClick={() => void handleSend()}
-              title="发送给 AI（Ctrl+Enter）"
+              title="发送给 AI（Enter 发送，Shift+Enter 换行）"
               className="w-9 h-8 rounded-xl text-white flex items-center justify-center disabled:opacity-45 cursor-pointer hover:opacity-90"
               style={{ background: "var(--sd-memo)" }}
             >
@@ -1601,7 +1753,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
           >
             <h3 className="text-base font-semibold mb-1">AI 助手 API 设置</h3>
             <p className="text-xs mb-3" style={{ color: "var(--sd-text-3)" }}>
-              兼容所有 OpenAI 格式接口。API Key 仅保存在本机，绝不写入备份包、源码或日志。
+              兼容所有 OpenAI 格式接口，并支持独立接入 Tavily 联网搜索。所有 Key 仅保存在本机，绝不写入备份包、源码或日志。
             </p>
 
             <div className="space-y-3 text-xs">
@@ -1633,13 +1785,13 @@ export const AiModule: React.FC<AiModuleProps> = ({
 
               <div>
                 <label className="block mb-1 font-medium" style={{ color: "var(--sd-text-2)" }}>
-                  API 地址（Base URL）
+                  模型 API 地址（Base URL）
                 </label>
                 <input
                   type="text"
                   value={configDraft.apiUrl}
                   onChange={(e) => setConfigDraft({ ...configDraft, apiUrl: e.target.value })}
-                  placeholder="https://api.openai.com/v1"
+                  placeholder="https://openrouter.ai/api/v1"
                   className="w-full px-3 py-2 rounded-lg border text-xs outline-none"
                   style={{
                     background: "var(--sd-input-bg)",
@@ -1651,14 +1803,14 @@ export const AiModule: React.FC<AiModuleProps> = ({
 
               <div>
                 <label className="block mb-1 font-medium" style={{ color: "var(--sd-text-2)" }}>
-                  API Key（仅存本机）
+                  模型 API Key（仅存本机）
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
                     type={showApiKey ? "text" : "password"}
                     value={configDraft.apiKey}
                     onChange={(e) => setConfigDraft({ ...configDraft, apiKey: e.target.value })}
-                    placeholder="sk-..."
+                    placeholder="sk-or-v1-... / sk-..."
                     className="flex-1 px-3 py-2 rounded-lg border text-xs outline-none"
                     style={{
                       background: "var(--sd-input-bg)",
@@ -1685,7 +1837,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
                   type="text"
                   value={configDraft.model}
                   onChange={(e) => setConfigDraft({ ...configDraft, model: e.target.value })}
-                  placeholder="例如：gpt-4o-mini / deepseek-chat / qwen-vl-max"
+                  placeholder="例如：nvidia/nemotron-3-super-120b-a12b:free / deepseek-chat"
                   className="w-full px-3 py-2 rounded-lg border text-xs outline-none"
                   style={{
                     background: "var(--sd-input-bg)",
@@ -1693,6 +1845,73 @@ export const AiModule: React.FC<AiModuleProps> = ({
                     color: "var(--sd-text)",
                   }}
                 />
+              </div>
+
+              {/* Independent Tavily Web Search API Section */}
+              <div
+                className="rounded-xl border p-3 space-y-2"
+                style={{ background: "var(--sd-bg)", borderColor: "var(--sd-border)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-medium flex items-center gap-1.5" style={{ color: "var(--sd-cal)" }}>
+                    <Globe className="w-3.5 h-3.5" />
+                    Tavily 联网搜索 API Key（独立可选）
+                  </label>
+                  <button
+                    type="button"
+                    disabled={testingTavily}
+                    onClick={() => void handleTestTavily()}
+                    className="px-2 py-1 rounded-lg border font-medium flex items-center gap-1 cursor-pointer hover:opacity-85 disabled:opacity-50"
+                    style={{
+                      borderColor: "var(--sd-cal)",
+                      background: "var(--sd-tint-cal)",
+                      color: "var(--sd-cal)",
+                    }}
+                  >
+                    {testingTavily && <Loader2 className="w-3 h-3 animate-spin" />}
+                    测试 Tavily
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type={showTavilyKey ? "text" : "password"}
+                    value={configDraft.tavilyApiKey}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, tavilyApiKey: e.target.value })
+                    }
+                    placeholder="tvly-dev-...（留空则使用默认公开搜索）"
+                    className="flex-1 px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{
+                      background: "var(--sd-input-bg)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-text)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTavilyKey((s) => !s)}
+                    className="p-1.5 rounded-lg border cursor-pointer"
+                    style={{ borderColor: "var(--sd-border)", background: "var(--sd-card)" }}
+                  >
+                    {showTavilyKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed" style={{ color: "var(--sd-text-3)" }}>
+                  为无内置联网能力的模型补齐实时搜索。已锁定 <code>basic</code> 模式（每次仅扣 1 credit，绝不开启{" "}
+                  <code>auto_parameters</code>）；若搜索失败将自动降级为模型直接回答。
+                </p>
+                {tavilyTestResult && (
+                  <div
+                    className="px-2.5 py-1.5 rounded-lg border text-[11px]"
+                    style={{
+                      background: tavilyTestResult.ok ? "var(--sd-tint-todo)" : "var(--sd-tint-danger)",
+                      borderColor: tavilyTestResult.ok ? "var(--sd-todo)" : "var(--sd-danger)",
+                      color: tavilyTestResult.ok ? "var(--sd-todo)" : "var(--sd-danger)",
+                    }}
+                  >
+                    {tavilyTestResult.message}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-1">
@@ -1753,7 +1972,7 @@ export const AiModule: React.FC<AiModuleProps> = ({
                   style={{ borderColor: "var(--sd-border)", background: "var(--sd-bg)" }}
                 >
                   {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  测试连接
+                  测试模型连接
                 </button>
                 <div className="flex gap-2">
                   <button
@@ -1909,6 +2128,90 @@ export const AiModule: React.FC<AiModuleProps> = ({
                       </div>
                     </>
                   )}
+                </div>
+              )}
+
+              {editingOp.op.module === "project" && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block mb-1" style={{ color: "var(--sd-text-2)" }}>
+                      项目状态
+                    </label>
+                    <select
+                      value={String(editingOp.op.payload.status || "进行中")}
+                      onChange={(e) =>
+                        setEditingOp({
+                          ...editingOp,
+                          op: {
+                            ...editingOp.op,
+                            payload: { ...editingOp.op.payload, status: e.target.value },
+                          },
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border text-xs"
+                      style={{
+                        background: "var(--sd-input-bg)",
+                        borderColor: "var(--sd-border)",
+                        color: "var(--sd-text)",
+                      }}
+                    >
+                      <option value="进行中">进行中</option>
+                      <option value="已完成">已完成</option>
+                      <option value="已暂停">已暂停</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block mb-1" style={{ color: "var(--sd-text-2)" }}>
+                      截止日期
+                    </label>
+                    <input
+                      type="date"
+                      value={String(editingOp.op.payload.deadline || "")}
+                      onChange={(e) =>
+                        setEditingOp({
+                          ...editingOp,
+                          op: {
+                            ...editingOp.op,
+                            payload: { ...editingOp.op.payload, deadline: e.target.value },
+                          },
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border text-xs tabular"
+                      style={{
+                        background: "var(--sd-input-bg)",
+                        borderColor: "var(--sd-border)",
+                        color: "var(--sd-text)",
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editingOp.op.module === "project_update" && (
+                <div>
+                  <label className="block mb-1" style={{ color: "var(--sd-text-2)" }}>
+                    更新时间（留空自动填当前时间，格式 YYYY-MM-DD HH:MM）
+                  </label>
+                  <input
+                    type="text"
+                    value={String(editingOp.op.payload.createdAt || "")}
+                    onChange={(e) =>
+                      setEditingOp({
+                        ...editingOp,
+                        op: {
+                          ...editingOp.op,
+                          payload: { ...editingOp.op.payload, createdAt: e.target.value },
+                        },
+                      })
+                    }
+                    placeholder="例如：2026-12-29 14:30"
+                    className="w-full px-2.5 py-1.5 rounded-lg border text-xs tabular"
+                    style={{
+                      background: "var(--sd-input-bg)",
+                      borderColor: "var(--sd-border)",
+                      color: "var(--sd-text)",
+                    }}
+                  />
                 </div>
               )}
 
