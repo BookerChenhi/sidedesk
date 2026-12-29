@@ -1,5 +1,6 @@
-export type ModuleId = "calendar" | "todo" | "projects" | "memos" | "quick";
+export type ModuleId = "calendar" | "todo" | "projects" | "ai" | "quick";
 export type DockMode = "hidden" | "docked" | "expanded";
+export type WidthPreset = "narrow" | "standard" | "wide";
 
 export interface CalendarEvent {
   id: string;
@@ -30,11 +31,17 @@ export interface TodoItem {
   sortOrder: number;
 }
 
+export interface ProjectUpdateImage {
+  path: string; // attachments/uuid.png
+  width: number; // percentage: 40 | 65 | 100
+}
+
 export interface ProjectUpdate {
   id: string;
   projectId: string;
-  content: string;
+  content: string; // Supports both legacy plain text and rich HTML
   deadlineChange: string;
+  imagesJson: string; // JSON string of ProjectUpdateImage[]
   createdAt: string;
   updatedAt: string;
 }
@@ -93,4 +100,73 @@ export interface AppSnapshot {
   memos: MemoItem[];
   quickItems: QuickItem[];
   holidays: HolidayItem[];
+}
+
+export interface AiConfig {
+  apiUrl: string;
+  apiKey: string;
+  model: string;
+  supportsVision: boolean;
+  enableWebSearch: boolean;
+  enableLocalQuery: boolean;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
+export interface WebSearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export type AiOpAction = "create" | "update" | "delete";
+export type AiOpModule =
+  | "event"
+  | "todo"
+  | "project_update"
+  | "project_info"
+  | "project_summary"
+  | "quick"
+  | "memo";
+
+export interface AiOperation {
+  opId: string;
+  action: AiOpAction;
+  module: AiOpModule;
+  targetId: string;
+  targetName: string;
+  beforeSummary: string;
+  afterSummary: string;
+  impactScope: string;
+  needsStrongConfirm: boolean;
+  payload: Record<string, unknown>;
+  selected: boolean;
+  status: "pending" | "executed" | "failed";
+  errorMsg?: string;
+}
+
+export interface AiChatResponse {
+  rawContent: string;
+  usedWebSearch: boolean;
+  webSearchError?: string | null;
+  sources: WebSearchSource[];
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  images?: string[];
+  factSummary?: string;
+  clarification?: string;
+  usedWebSearch?: boolean;
+  webSearchError?: string | null;
+  sources?: WebSearchSource[];
+  operations?: AiOperation[];
+  error?: string;
+  timestamp: string;
 }

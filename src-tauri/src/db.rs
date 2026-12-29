@@ -59,6 +59,7 @@ pub struct ProjectUpdate {
     pub project_id: String,
     pub content: String,
     pub deadline_change: String,
+    pub images_json: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -201,6 +202,7 @@ pub fn open_and_init(data_dir: &Path) -> Result<Connection, String> {
              project_id TEXT NOT NULL,
              content TEXT NOT NULL,
              deadline_change TEXT NOT NULL DEFAULT '',
+             images_json TEXT NOT NULL DEFAULT '[]',
              created_at TEXT NOT NULL,
              updated_at TEXT NOT NULL,
              FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -235,6 +237,16 @@ pub fn open_and_init(data_dir: &Path) -> Result<Connection, String> {
          );",
     )
     .map_err(|e| e.to_string())?;
+
+    // Idempotent migration for v1.0 databases
+    let _ = conn.execute(
+        "ALTER TABLE project_updates ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO kv_settings(key, value) VALUES ('clickOutsideCollapse', 'true')",
+        [],
+    );
 
     seed_defaults_if_needed(&conn)?;
     Ok(conn)
@@ -388,7 +400,7 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
     let mut updates_by_proj: HashMap<String, Vec<ProjectUpdate>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare("SELECT id, project_id, content, deadline_change, created_at, updated_at FROM project_updates ORDER BY created_at DESC")
+            .prepare("SELECT id, project_id, content, deadline_change, images_json, created_at, updated_at FROM project_updates ORDER BY created_at DESC")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
@@ -397,8 +409,9 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
                     project_id: r.get(1)?,
                     content: r.get(2)?,
                     deadline_change: r.get(3)?,
-                    created_at: r.get(4)?,
-                    updated_at: r.get(5)?,
+                    images_json: r.get(4)?,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;

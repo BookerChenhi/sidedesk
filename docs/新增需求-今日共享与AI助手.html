@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>新增需求：今日共享与 AI 助手</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --card: #ffffff;
+    --text: #1f2329;
+    --muted: #646a73;
+    --line: #e5e8ef;
+    --blue: #2f6fed;
+    --blue-bg: #eef4ff;
+    --green: #16a34a;
+    --purple: #7c3aed;
+    --orange: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
+    line-height: 1.75;
+    font-size: 15px;
+  }
+  .container {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 40px 24px 72px;
+  }
+  .header {
+    background: linear-gradient(135deg, #eef4ff 0%, #ffffff 58%);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 30px 34px;
+    margin-bottom: 24px;
+  }
+  h1.title {
+    margin: 0 0 10px;
+    font-size: 30px;
+    line-height: 1.35;
+    color: #111827;
+  }
+  h1 {
+    font-size: 25px;
+    margin: 42px 0 16px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid var(--line);
+  }
+  h2 {
+    font-size: 20px;
+    margin: 28px 0 12px;
+    color: #111827;
+  }
+  h3 {
+    font-size: 17px;
+    margin: 22px 0 10px;
+    color: #1f2937;
+  }
+  p { margin: 10px 0; }
+  ul, ol {
+    margin: 10px 0 18px;
+    padding-left: 26px;
+  }
+  li { margin: 6px 0; }
+  li::marker { color: var(--blue); }
+  .container > p, .container > ul, .container > ol, .container > h1, .container > h2, .container > h3, .container > table {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 20px;
+  }
+  .container > h1 { padding: 16px 20px; }
+  .container > h2 { padding: 14px 20px; }
+  .container > h3 { padding: 12px 20px; }
+  .container > ul, .container > ol { padding-top: 16px; padding-bottom: 16px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    overflow: hidden;
+    padding: 0 !important;
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 12px 14px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: var(--blue-bg);
+    color: #1e3a8a;
+    font-weight: 700;
+  }
+  tr:nth-child(even) td { background: #fbfcfe; }
+  .note {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  code {
+    background: #f1f5f9;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: Consolas, Monaco, monospace;
+  }
+  @media (max-width: 720px) {
+    .container { padding: 20px 12px 48px; }
+    .header { padding: 22px; }
+    h1.title { font-size: 24px; }
+    table { display: block; overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1 class="title">新增需求：今日共享显示与 AI 助手</h1>
+    <p class="note">本文档记录新增需求，可直接在浏览器中打开、复制或继续补充。</p>
+  </div>
+  <h1 class="title">新增需求：今日共享显示与 AI 助手</h1><p>本文档仅记录后续新增需求，不替换原有整体需求文档。</p><h1>一、今日日程与今日待办共享显示</h1><h2>1. 核心规则</h2><ul><li>今日待办列表需要同时显示“今日待办”和“今日日程”。</li><li>今日待办与今日日程共享同一个今日列表，不需要用户分别进入两个页面查看。</li><li>日程和待办仍分别保存在各自模块中，不复制成两份数据。</li><li>在今日待办列表中勾选完成、编辑、删除或延期时，应直接作用于原始日程或待办记录。</li></ul><h2>2. 列表展示</h2><ul><li>每条内容增加类型标签：“待办”或“日程”。</li><li>日程需要显示开始时间和结束时间。</li><li>待办显示标题、完成状态、重要标记、截止日期等已有信息。</li><li>已完成内容划线、变淡并沉底。</li><li>日程和待办可以按时间、重要程度或完成状态排序；默认排序规则可由开发方提供合理方案。</li></ul><h2>3. 示例</h2><table><tr><th>类型</th><th>内容</th><th>时间/状态</th></tr><tr><td>日程</td><td>转 M2 开会 626-581-342</td><td>14:00 - 10:30</td></tr><tr><td>待办</td><td>发送长信 EC 报告给大家先看看</td><td>今日待办</td></tr><tr><td>待办</td><td>补充项目更新记录</td><td>重要</td></tr></table><p>注：示例中的时间仅用于展示字段，实际时间格式以用户创建的日程数据为准。</p><h2>4. 完成与编辑</h2><ul><li>勾选日程后，该日程标记为已完成。</li><li>勾选待办后，该待办标记为已完成。</li><li>取消勾选后恢复为未完成状态。</li><li>点击日程可打开日程详情，点击待办可打开待办详情。</li><li>编辑、删除、延期等操作应在原模块数据上生效，避免今日列表与原模块数据不一致。</li></ul><h2>5. 自动移动规则</h2><ul><li>今日待办中未完成的事项，当天结束后自动移动到第二天的今日待办列表。</li><li>已完成的待办不自动移动。</li><li>一次性日程不自动移动到第二天；未完成日程保留原日期和未完成状态。</li><li>如果后续需要让未完成日程也自动延期，应作为单独开关或单独规则确认，不默认与待办采用相同规则。</li></ul><h2>6. 日历当天视图</h2><ul><li>日历的“当天视图”继续保留“当日日程”“当日待办”“项目截止/更新记录”等分区。</li><li>今日待办模块中的合并列表与日历当天视图应保持数据一致。</li><li>在任意一处完成、编辑或删除后，另一处同步更新。</li></ul><h1>二、AI 助手：预览确认后执行增删改</h1><h2>1. 模块定位</h2><p>在现有桌面工具中增加独立的“AI 助手”模块。AI 助手用于识别聊天记录、截图中的日程、待办和项目更新，也可以联网查询公开信息、检索当前工具内的数据，并根据用户指令生成新增、修改、删除数据的操作计划。</p><p>AI 助手不能绕过用户确认直接修改数据。</p><h2>2. 输入方式</h2><ul><li>支持手动输入问题或操作指令。</li><li>支持粘贴聊天记录。</li><li>支持粘贴截图或上传图片。</li><li>支持一次添加多张图片。</li><li>图片可以预览、删除和重新添加。</li><li>如果当前模型不支持图片识别，应提示用户更换支持视觉能力的模型，或改为手动粘贴文字。</li></ul><h2>3. 可处理的数据类型</h2><ul><li>日程：新增、修改、删除、标记完成或取消完成。</li><li>待办：新增、修改、删除、完成、延期、加入今日、移回长期代办。</li><li>项目更新：新增、修改、删除更新记录。</li><li>项目信息：追加、修改、删除部分内容。</li><li>总结&amp;备注：追加、修改、删除部分内容。</li><li>备忘：新增、修改、删除。</li><li>快捷入口：新增、修改、删除。</li></ul><h2>4. 操作预览</h2><p>AI 根据用户指令生成操作计划，但不能直接执行。每条操作预览需要显示：</p><ul><li>操作类型：新增、修改或删除。</li><li>目标模块。</li><li>操作对象。</li><li>修改前内容。</li><li>修改后内容。</li><li>影响范围。</li><li>是否需要重点确认。</li></ul><p>预览示例：</p><p>【修改日程】<br>原内容：明天 14:00 部门周会<br>新内容：明天 15:00 部门周会<br>状态：待确认</p><p>删除操作需要使用更明显的警示样式，并显示删除前的完整内容。</p><h2>5. 用户确认方式</h2><ul><li>用户可以全部确认执行。</li><li>用户可以只执行其中几项。</li><li>用户可以修改 AI 生成的内容。</li><li>用户可以删除某条操作。</li><li>用户可以取消全部操作。</li><li>只有确认后，程序才真正执行新增、修改或删除。</li></ul><h2>6. 联网查询</h2><ul><li>当问题涉及实时信息、公开资料、新闻、政策、节假日等内容时，AI 可以联网查询。</li><li>回答中应标明使用了联网查询，并提供来源链接。</li><li>需要区分事实信息和模型总结。</li><li>联网失败时应提示查询失败，并允许用户重试。</li></ul><h2>7. 本地数据查询</h2><ul><li>AI 可以查询当前工具中的今日及未来日程、今日代办、长期代办、已完成待办、项目信息、总结&amp;备注、更新时间轴、备忘和快捷入口。</li><li>用户可以直接提问，例如“我今天有什么安排？”“本周有哪些未完成待办？”“这个项目最近更新了什么？”</li><li>程序应先筛选相关本地数据，再交给 AI 整理回答，避免 AI 编造数据。</li></ul><h2>8. 回答后的快捷操作</h2><ul><li>复制回答。</li><li>保存为备忘。</li><li>转换为待办。</li><li>转换为日程。</li><li>保存为项目更新。</li></ul><p>以上快捷操作同样需要用户确认后执行。</p><h2>9. API 设置</h2><ul><li>API 地址。</li><li>API Key。</li><li>模型名称。</li><li>是否支持图片识别。</li><li>联网查询开关。</li><li>本地数据查询开关。</li><li>测试连接按钮。</li><li>API Key 只保存在本机，不写入源码、日志、导出文件或对话记录。</li></ul><h2>10. 异常处理</h2><ul><li>API 地址错误、API Key 无效、模型名称错误、网络连接失败、请求超时。</li><li>图片格式不支持或模型不支持图片识别。</li><li>返回内容格式错误、本地数据查询失败、操作执行失败。</li><li>操作对象不唯一时，应要求用户补充信息，例如：“检测到多个‘部门周会’，请选择要修改的日程。”</li><li>异常时保留用户已经输入的内容、生成的操作预览和查询条件，并提供重试或手动处理选项。</li></ul><h2>11. 第一版范围</h2><ul><li>文字问答。</li><li>聊天记录识别。</li><li>图片识别。</li><li>日程、待办、项目更新、项目信息、总结&amp;备注、备忘和快捷入口的新增、修改、删除预览。</li><li>联网查询。</li><li>本地数据查询。</li><li>用户确认后执行。</li><li>复制回答和保存为备忘。</li><li>API 配置与连接测试。</li></ul><h2>12. 暂不做</h2><ul><li>EC 工作台接入。</li><li>自动修改外部系统。</li><li>自动发送消息、邮件或审批。</li><li>自动执行本地命令。</li><li>复杂多步骤 Agent。</li><li>周报、月报生成。</li><li>文档对比。</li><li>多人协作。</li><li>云端同步。</li></ul><h2>13. 一句话需求</h2><p>用户可以在 AI 助手中粘贴聊天记录、截图或直接下达指令；AI 能识别日程、待办、项目更新、备忘和快捷入口，也能联网查询、检索本地数据，并生成新增、修改、删除的操作预览。用户确认后，程序才执行对应操作。</p><h1>三、项目更新时间轴增强</h1><h2>1. 文字标记</h2><ul><li>每条项目更新内容支持文字样式标记，包括加粗、斜体、下划线、文字颜色、背景高亮等。</li><li>用户可以把重点内容单独标色或高亮，便于快速识别关键信息。</li><li>文字样式只作用于当前更新记录，不影响其他更新记录。</li></ul><h2>2. 图片支持</h2><ul><li>每条项目更新内容支持插入图片，也支持直接粘贴截图。</li><li>图片可以预览、缩放、删除和重新排列。</li><li>图片应与文字、截止日期调整记录共同保存在同一条更新中。</li><li>编辑历史更新时，仍保留原始创建时间，不覆盖首次更新时间。</li></ul><h1>四、窗口点击外部收起</h1><ul><li>模块展开显示时，点击工具窗口以外的任意区域，窗口自动收起为侧边竖排彩色入口。</li><li>不需要专门点击“返回”或关闭按钮才能收起。</li><li>点击其他侧边入口时，仍可直接切换模块。</li><li>输入框、弹窗、图片预览、确认操作或存在未保存内容时，不应误收起；可在失焦且没有未保存内容时收起。</li><li>建议提供“点击外部收起”开关，默认开启。</li><li>原有返回按钮可以保留，但不再是唯一收起方式。</li></ul><h1>五、项目列表排序与宽度调整</h1><ul><li>项目列表支持拖拽排序，用户可以手动调整项目顺序。</li><li>项目列表区域宽度可以调窄，以节省横向空间。</li><li>宽度调整后，项目名称、状态、截止日期、最近更新时间等关键信息仍需完整显示，不能出现严重裁切或重叠。</li><li>拖拽顺序、列表宽度和窗口布局需要本地记忆，下次打开时恢复用户上次设置。</li></ul><h1>六、侧边入口调整</h1><ul><li>取消独立的“备忘”模块，不再显示备忘侧边入口。</li><li>原紫色入口改为“AI 助手”。</li><li>调整后的侧边入口顺序为：蓝色日历、绿色待办、青色项目、紫色 AI 助手、橙色快捷入口。</li><li>AI 助手仍按前文规则支持聊天记录、图片识别、联网查询、本地数据查询，以及新增、修改、删除操作预览和确认执行。</li><li>备忘不再作为第一版独立模块；如后续需要保存临时文字，可由 AI 助手生成并保存到项目信息、总结&amp;备注或其他已有模块中。</li></ul>
+</div>
+</body>
+</html>

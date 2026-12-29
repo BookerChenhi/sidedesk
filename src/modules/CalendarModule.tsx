@@ -15,6 +15,7 @@ interface CalendarModuleProps {
   onToggleTodoDone: (id: string) => Promise<void>;
   onOpenProject: (projectId: string) => void;
   onPreviewImage: (src: string, caption?: string) => void;
+  onBusyChange?: (busy: boolean) => void;
   onToast: (msg: string) => void;
 }
 
@@ -47,6 +48,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
   onToggleTodoDone,
   onOpenProject,
   onPreviewImage,
+  onBusyChange,
   onToast,
 }) => {
   const today = todayStr();
@@ -55,6 +57,11 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)));
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+
+  React.useEffect(() => {
+    onBusyChange?.(Boolean(editingEvent));
+    return () => onBusyChange?.(false);
+  }, [editingEvent, onBusyChange]);
 
   const holidayMap = useMemo(() => {
     const map = new Map<string, HolidayItem>();

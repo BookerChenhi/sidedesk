@@ -1,11 +1,21 @@
 import React from "react";
-import { Calendar, CheckCircle2, FolderKanban, StickyNote, Zap, ChevronUp, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  Calendar,
+  CheckCircle2,
+  FolderKanban,
+  Sparkles,
+  Zap,
+  ChevronUp,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
 import type { ModuleId } from "../types";
 
 export interface ModuleDef {
   id: ModuleId;
   key: "cal" | "todo" | "proj" | "memo" | "quick";
   name: string;
+  lines: string[];
   fullTitle: string;
   subtitle: string;
   colorVar: string;
@@ -18,6 +28,7 @@ export const MODULE_DEFS: ModuleDef[] = [
     id: "calendar",
     key: "cal",
     name: "日历",
+    lines: ["日", "历"],
     fullTitle: "日历",
     subtitle: "月 / 周 / 当天视图 · 法定节假日",
     colorVar: "var(--sd-cal)",
@@ -28,8 +39,9 @@ export const MODULE_DEFS: ModuleDef[] = [
     id: "todo",
     key: "todo",
     name: "待办",
-    fullTitle: "待办",
-    subtitle: "今日待办与长期待办 · 未完成自动结转",
+    lines: ["待", "办"],
+    fullTitle: "今日与待办",
+    subtitle: "今日日程与今日待办共享显示 · 双向实时同步",
     colorVar: "var(--sd-todo)",
     tintVar: "var(--sd-tint-todo)",
     Icon: CheckCircle2,
@@ -38,26 +50,29 @@ export const MODULE_DEFS: ModuleDef[] = [
     id: "projects",
     key: "proj",
     name: "项目",
+    lines: ["项", "目"],
     fullTitle: "项目记录",
-    subtitle: "项目资料、总结备注与更新时间轴",
+    subtitle: "拖拽排序 · 富文本时间轴与图片记录",
     colorVar: "var(--sd-proj)",
     tintVar: "var(--sd-tint-proj)",
     Icon: FolderKanban,
   },
   {
-    id: "memos",
+    id: "ai",
     key: "memo",
-    name: "备忘",
-    fullTitle: "备忘笔记",
-    subtitle: "轻量文字、截图与灵感随手记",
+    name: "AI助手",
+    lines: ["AI", "助手"],
+    fullTitle: "AI 助手",
+    subtitle: "聊天/截图识别 · 本地查询 · 预览确认后执行",
     colorVar: "var(--sd-memo)",
     tintVar: "var(--sd-tint-memo)",
-    Icon: StickyNote,
+    Icon: Sparkles,
   },
   {
     id: "quick",
     key: "quick",
     name: "快捷",
+    lines: ["快", "捷"],
     fullTitle: "快捷入口",
     subtitle: "自由新增、编辑、删除 · 一键打开或复制",
     colorVar: "var(--sd-quick)",
@@ -83,7 +98,6 @@ export const SideDock: React.FC<SideDockProps> = ({
 }) => {
   const tabs = MODULE_DEFS.map((m) => {
     const isActive = expanded && activeModule === m.id;
-    const chars = m.name.split("");
     return (
       <button
         key={m.id}
@@ -104,9 +118,9 @@ export const SideDock: React.FC<SideDockProps> = ({
         <span className="tab-icon" style={{ color: "var(--tab-ink)" }}>
           <m.Icon className="w-4 h-4" />
         </span>
-        <span className="text-xs font-semibold tracking-wider flex flex-col items-center leading-tight">
-          {chars.map((c, i) => (
-            <span key={i}>{c}</span>
+        <span className="text-xs font-semibold flex flex-col items-center leading-tight">
+          {m.lines.map((line, i) => (
+            <span key={i}>{line}</span>
           ))}
         </span>
       </button>

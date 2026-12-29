@@ -15,9 +15,11 @@ interface SettingsModalProps {
   open: boolean;
   dataDir: string;
   alwaysOnTop: boolean;
+  clickOutsideCollapse: boolean;
   autoHideEnabled: boolean;
   autoRollover: boolean;
   onToggleAlwaysOnTop: () => void;
+  onToggleClickOutsideCollapse: (val: boolean) => void;
   onToggleAutoHide: (val: boolean) => void;
   onToggleAutoRollover: (val: boolean) => void;
   onOpenTheme: () => void;
@@ -30,9 +32,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   dataDir,
   alwaysOnTop,
+  clickOutsideCollapse,
   autoHideEnabled,
   autoRollover,
   onToggleAlwaysOnTop,
+  onToggleClickOutsideCollapse,
   onToggleAutoHide,
   onToggleAutoRollover,
   onOpenTheme,
@@ -68,7 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       if (!dest) return;
       await exportBackup(dest);
-      onToast("已导出完整备份（含数据库与全部图片附件）");
+      onToast("已导出完整备份（含数据库与全部图片附件，不含 AI API Key）");
     } catch (err) {
       onToast(`导出失败: ${String(err)}`);
     }
@@ -127,6 +131,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="checkbox"
               checked={alwaysOnTop}
               onChange={onToggleAlwaysOnTop}
+              className="w-4 h-4 cursor-pointer"
+              style={{ accentColor: "var(--sd-proj)" }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between py-2 border-b" style={{ borderColor: "var(--sd-border)" }}>
+            <div>
+              <div className="font-medium text-sm">点击外部自动收起</div>
+              <div style={{ color: "var(--sd-text-3)" }}>展开时点窗口外自动缩回侧栏（有弹窗/待确认内容时不误收起）</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={clickOutsideCollapse}
+              onChange={(e) => onToggleClickOutsideCollapse(e.target.checked)}
               className="w-4 h-4 cursor-pointer"
               style={{ accentColor: "var(--sd-proj)" }}
             />

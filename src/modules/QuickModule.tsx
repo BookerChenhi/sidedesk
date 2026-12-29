@@ -12,6 +12,7 @@ interface QuickModuleProps {
   onSaveItem: (item: QuickItem) => Promise<void>;
   onDeleteItem: (id: string) => Promise<void>;
   onReorderItems: (ids: string[]) => Promise<void>;
+  onBusyChange?: (busy: boolean) => void;
   onToast: (msg: string) => void;
 }
 
@@ -24,6 +25,7 @@ export const QuickModule: React.FC<QuickModuleProps> = ({
   onSaveItem,
   onDeleteItem,
   onReorderItems,
+  onBusyChange,
   onToast,
 }) => {
   const [cat, setCat] = useState<"全部" | QuickCategory>("全部");
@@ -31,6 +33,11 @@ export const QuickModule: React.FC<QuickModuleProps> = ({
   const [search, setSearch] = useState("");
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [editing, setEditing] = useState<QuickItem | null>(null);
+
+  React.useEffect(() => {
+    onBusyChange?.(Boolean(editing || pendingDeleteId));
+    return () => onBusyChange?.(false);
+  }, [editing, pendingDeleteId, onBusyChange]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

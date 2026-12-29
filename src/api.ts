@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiChatResponse,
+  AiConfig,
+  AiTestResult,
   AppSnapshot,
   CalendarEvent,
   DockMode,
@@ -21,6 +24,11 @@ export function todayStr(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export function weekdayStr(): string {
+  const names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  return names[new Date().getDay()];
+}
+
 export function nowStr(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -39,6 +47,19 @@ export function daysDiff(dateStr: string): number | null {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
+export function eventMatchesDate(ev: CalendarEvent, dateStr: string): boolean {
+  if (ev.date === dateStr) return true;
+  if (ev.repeatRule === "none" || dateStr < ev.date) return false;
+  const base = new Date(ev.date + "T00:00:00");
+  const cur = new Date(dateStr + "T00:00:00");
+  if (ev.repeatRule === "daily") return true;
+  if (ev.repeatRule === "weekly") return base.getDay() === cur.getDay();
+  if (ev.repeatRule === "monthly") return base.getDate() === cur.getDate();
+  if (ev.repeatRule === "yearly")
+    return base.getMonth() === cur.getMonth() && base.getDate() === cur.getDate();
+  return false;
+}
+
 export async function loadAllData(): Promise<AppSnapshot> {
   if (!isTauri()) {
     return {
@@ -48,7 +69,8 @@ export async function loadAllData(): Promise<AppSnapshot> {
         alwaysOnTop: "true",
         autoHideEnabled: "false",
         autoRollover: "true",
-        wideMode: "false",
+        clickOutsideCollapse: "true",
+        panelWidth: "560",
       },
       events: [],
       todos: [],
@@ -101,31 +123,39 @@ export async function deleteProject(id: string): Promise<void> {
   await invoke("delete_project", { id });
 }
 
+export async function reorderProjects(ids: string[]): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("reorder_projects", { ids });
+}
+
 export async function addProjectUpdate(
   id: string,
   projectId: string,
   content: string,
-  deadlineChange: string
+  deadlineChange: string,
+  imagesJson = "[]"
 ): Promise<ProjectUpdate> {
   if (!isTauri()) {
     const ts = nowStr();
-    return { id, projectId, content, deadlineChange, createdAt: ts, updatedAt: ts };
+    return { id, projectId, content, deadlineChange, imagesJson, createdAt: ts, updatedAt: ts };
   }
   return invoke<ProjectUpdate>("add_project_update", {
     id,
     projectId,
     content,
     deadlineChange,
+    imagesJson,
   });
 }
 
 export async function editProjectUpdate(
   id: string,
   content: string,
-  deadlineChange: string
+  deadlineChange: string,
+  imagesJson = "[]"
 ): Promise<void> {
   if (!isTauri()) return;
-  await invoke("edit_project_update", { id, content, deadlineChange });
+  await invoke("edit_project_update", { id, content, deadlineChange, imagesJson });
 }
 
 export async function deleteProjectUpdate(id: string): Promise<void> {
@@ -251,4 +281,42 @@ export async function getAutostartEnabled(): Promise<boolean> {
 export async function setAutostartEnabled(enabled: boolean): Promise<void> {
   if (!isTauri()) return;
   await invoke("set_autostart_enabled", { enabled });
+}
+
+export async function getAiConfig(): Promise<AiConfig> {
+  if (!isTauri()) {
+    return {
+      apiUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      model: "gpt-4o-mini",
+      supportsVision: true,
+      enableWebSearch: true,
+      enableLocalQuery: true,
+    };
+  }
+  return invoke<AiConfig>("get_ai_config");
+}
+
+export async function saveAiConfig(config: AiConfig): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("save_ai_config", { config });
+}
+
+export async function testAiConnection(config: AiConfig): Promise<AiTestResult> {
+  if (!isTauri()) {
+    return { ok: false, latencyMs: 0, message: "浏览器预览模式不支持直接测试，请在桌面版运行" };
+  }
+  return invoke<AiTestResult>("test_ai_connection", { config });
+}
+
+export async function sendAiChat(request: {
+  prompt: string;
+  images: string[];
+  history: { role: string; content: string }[];
+  localContext: string;
+  useWebSearch: boolean;
+  todayDate: string;
+  weekday: string;
+}): Promise<AiChatResponse> {
+  return invoke<AiChatResponse>("ai_chat", { request });
 }
