@@ -487,7 +487,7 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
     }
 
     let system_prompt = format!(
-        r#"你是 SideDesk 桌面办公工具的内置 AI 助手。今天是 {today}（{weekday}）。
+        r##"你是 SideDesk 桌面办公工具的内置 AI 助手。今天是 {today}（{weekday}）。
 
 你的核心职责：
 1. 识别用户粘贴的聊天记录、截图或直接指令中的日程、待办、项目、项目更新、项目信息、总结&备注、快捷入口、软件设置。
@@ -527,7 +527,7 @@ pub async fn send_ai_chat(config: &AiConfig, req: &AiChatRequest) -> Result<AiCh
 }}
 
 如果用户只是普通提问、查询信息，请让 "operations": []。
-日期请一律换算为具体 YYYY-MM-DD（参考今天是 {today}）。"#,
+日期请一律换算为具体 YYYY-MM-DD（参考今天是 {today}）。"##,
         today = req.today_date,
         weekday = req.weekday
     );
