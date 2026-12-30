@@ -29,7 +29,9 @@ pub struct CalendarEvent {
     pub end_time: String,
     pub location: String,
     pub notes_html: String,
-    pub repeat_rule: String, // "none" | "daily" | "weekly" | "monthly" | "yearly"
+    pub repeat_rule: String, // "none" | "daily" | "workdays" | "weekly" | "weekly:1,3,5" | "biweekly" | "monthly" | "yearly"
+    #[serde(default)]
+    pub project_id: String,
     pub done: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -47,6 +49,8 @@ pub struct TodoItem {
     pub rolled_over: bool,
     pub today_date: String,
     pub notes_html: String,
+    #[serde(default)]
+    pub project_id: String,
     pub created_at: String,
     pub completed_at: Option<String>,
     pub sort_order: i64,
@@ -163,6 +167,7 @@ pub fn open_and_init(data_dir: &Path) -> Result<Connection, String> {
              location TEXT NOT NULL DEFAULT '',
              notes_html TEXT NOT NULL DEFAULT '',
              repeat_rule TEXT NOT NULL DEFAULT 'none',
+             project_id TEXT NOT NULL DEFAULT '',
              done INTEGER NOT NULL DEFAULT 0,
              created_at TEXT NOT NULL,
              updated_at TEXT NOT NULL
@@ -178,6 +183,7 @@ pub fn open_and_init(data_dir: &Path) -> Result<Connection, String> {
              rolled_over INTEGER NOT NULL DEFAULT 0,
              today_date TEXT NOT NULL DEFAULT '',
              notes_html TEXT NOT NULL DEFAULT '',
+             project_id TEXT NOT NULL DEFAULT '',
              created_at TEXT NOT NULL,
              completed_at TEXT,
              sort_order INTEGER NOT NULL DEFAULT 0
@@ -238,9 +244,17 @@ pub fn open_and_init(data_dir: &Path) -> Result<Connection, String> {
     )
     .map_err(|e| e.to_string())?;
 
-    // Idempotent migration for v1.0 databases
+    // Idempotent migrations for older SideDesk databases
     let _ = conn.execute(
         "ALTER TABLE project_updates ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE events ADD COLUMN project_id TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE todos ADD COLUMN project_id TEXT NOT NULL DEFAULT ''",
         [],
     );
     let _ = conn.execute(
@@ -345,7 +359,7 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
     let mut events = Vec::new();
     {
         let mut stmt = conn
-            .prepare("SELECT id, title, date, start_time, end_time, location, notes_html, repeat_rule, done, created_at, updated_at FROM events ORDER BY date ASC, start_time ASC")
+            .prepare("SELECT id, title, date, start_time, end_time, location, notes_html, repeat_rule, project_id, done, created_at, updated_at FROM events ORDER BY date ASC, start_time ASC")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
@@ -358,9 +372,10 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
                     location: r.get(5)?,
                     notes_html: r.get(6)?,
                     repeat_rule: r.get(7)?,
-                    done: r.get::<_, i64>(8)? != 0,
-                    created_at: r.get(9)?,
-                    updated_at: r.get(10)?,
+                    project_id: r.get(8)?,
+                    done: r.get::<_, i64>(9)? != 0,
+                    created_at: r.get(10)?,
+                    updated_at: r.get(11)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -372,7 +387,7 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
     let mut todos = Vec::new();
     {
         let mut stmt = conn
-            .prepare("SELECT id, title, is_today, done, important, due_date, rolled_over, today_date, notes_html, created_at, completed_at, sort_order FROM todos ORDER BY done ASC, important DESC, sort_order ASC, created_at DESC")
+            .prepare("SELECT id, title, is_today, done, important, due_date, rolled_over, today_date, notes_html, project_id, created_at, completed_at, sort_order FROM todos ORDER BY done ASC, important DESC, sort_order ASC, created_at DESC")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
@@ -386,9 +401,10 @@ pub fn load_snapshot(conn: &Connection, data_dir: &Path) -> Result<AppSnapshot, 
                     rolled_over: r.get::<_, i64>(6)? != 0,
                     today_date: r.get(7)?,
                     notes_html: r.get(8)?,
-                    created_at: r.get(9)?,
-                    completed_at: r.get(10)?,
-                    sort_order: r.get(11)?,
+                    project_id: r.get(9)?,
+                    created_at: r.get(10)?,
+                    completed_at: r.get(11)?,
+                    sort_order: r.get(12)?,
                 })
             })
             .map_err(|e| e.to_string())?;

@@ -1,16 +1,28 @@
-export type ModuleId = "calendar" | "todo" | "projects" | "ai" | "quick";
+export type ModuleId = "calendar" | "todo" | "projects" | "memos" | "quick";
 export type DockMode = "hidden" | "docked" | "expanded";
 export type WidthPreset = "narrow" | "standard" | "wide";
 
 export interface CalendarEvent {
   id: string;
   title: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (start date)
   startTime: string; // HH:MM
   endTime: string; // HH:MM
   location: string;
   notesHtml: string;
-  repeatRule: "none" | "daily" | "weekly" | "monthly" | "yearly";
+  /**
+   * Supported repeat rules:
+   * - "none"
+   * - "daily"
+   * - "workdays" (Mon-Fri)
+   * - "weekly" (same weekday as start date)
+   * - "weekly:1,3,5" (custom weekdays: 0=Sun, 1=Mon ... 6=Sat)
+   * - "biweekly" (every 2 weeks on same weekday as start date)
+   * - "monthly" (same day of month)
+   * - "yearly" (same month & day)
+   */
+  repeatRule: string;
+  projectId: string; // Optional linked project ID (empty string if unlinked)
   done: boolean;
   createdAt: string;
   updatedAt: string;
@@ -26,6 +38,7 @@ export interface TodoItem {
   rolledOver: boolean;
   todayDate: string;
   notesHtml: string;
+  projectId: string; // Optional linked project ID (empty string if unlinked)
   createdAt: string;
   completedAt: string | null;
   sortOrder: number;
@@ -100,78 +113,4 @@ export interface AppSnapshot {
   memos: MemoItem[];
   quickItems: QuickItem[];
   holidays: HolidayItem[];
-}
-
-export interface AiConfig {
-  apiUrl: string;
-  apiKey: string;
-  model: string;
-  tavilyApiKey: string;
-  supportsVision: boolean;
-  enableWebSearch: boolean;
-  enableLocalQuery: boolean;
-}
-
-export interface AiTestResult {
-  ok: boolean;
-  latencyMs: number;
-  message: string;
-}
-
-export interface WebSearchSource {
-  title: string;
-  url: string;
-  snippet: string;
-}
-
-export type AiOpAction = "create" | "update" | "delete";
-export type AiOpModule =
-  | "event"
-  | "todo"
-  | "project"
-  | "project_update"
-  | "project_info"
-  | "project_summary"
-  | "quick"
-  | "setting"
-  | "memo";
-
-export interface AiOperation {
-  opId: string;
-  action: AiOpAction;
-  module: AiOpModule;
-  targetId: string;
-  targetName: string;
-  beforeSummary: string;
-  afterSummary: string;
-  impactScope: string;
-  needsStrongConfirm: boolean;
-  payload: Record<string, unknown>;
-  selected: boolean;
-  status: "pending" | "executed" | "failed";
-  errorMsg?: string;
-}
-
-export interface AiChatResponse {
-  rawContent: string;
-  usedWebSearch: boolean;
-  webSearchProvider?: string;
-  webSearchError?: string | null;
-  sources: WebSearchSource[];
-}
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  images?: string[];
-  factSummary?: string;
-  clarification?: string;
-  usedWebSearch?: boolean;
-  webSearchProvider?: string;
-  webSearchError?: string | null;
-  sources?: WebSearchSource[];
-  operations?: AiOperation[];
-  error?: string;
-  timestamp: string;
 }

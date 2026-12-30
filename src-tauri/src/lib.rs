@@ -1,4 +1,3 @@
-mod ai;
 mod db;
 mod holidays;
 
@@ -13,10 +12,6 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::ai::{
-    read_api_key, read_tavily_key, send_ai_chat, test_connection, test_tavily_connection,
-    write_api_key, write_tavily_key, AiChatRequest, AiChatResponse, AiConfig, AiTestResult,
-};
 use crate::db::{
     export_zip_backup, import_zip_backup, load_snapshot, now_str, open_and_init,
     read_attachment_as_data_url, resolve_data_dir, run_rollover_internal, save_attachment_file,
@@ -53,15 +48,16 @@ fn run_daily_rollover(state: State<'_, DbState>) -> Result<usize, String> {
 fn upsert_event(state: State<'_, DbState>, event: CalendarEvent) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO events(id, title, date, start_time, end_time, location, notes_html, repeat_rule, done, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "INSERT INTO events(id, title, date, start_time, end_time, location, notes_html, repeat_rule, project_id, done, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET
            title=excluded.title, date=excluded.date, start_time=excluded.start_time,
            end_time=excluded.end_time, location=excluded.location, notes_html=excluded.notes_html,
-           repeat_rule=excluded.repeat_rule, done=excluded.done, updated_at=excluded.updated_at",
+           repeat_rule=excluded.repeat_rule, project_id=excluded.project_id,
+           done=excluded.done, updated_at=excluded.updated_at",
         params![
             event.id, event.title, event.date, event.start_time, event.end_time,
-            event.location, event.notes_html, event.repeat_rule,
+            event.location, event.notes_html, event.repeat_rule, event.project_id,
             if event.done { 1 } else { 0 }, event.created_at, event.updated_at
         ],
     )
@@ -81,12 +77,12 @@ fn delete_event(state: State<'_, DbState>, id: String) -> Result<(), String> {
 fn upsert_todo(state: State<'_, DbState>, todo: TodoItem) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO todos(id, title, is_today, done, important, due_date, rolled_over, today_date, notes_html, created_at, completed_at, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "INSERT INTO todos(id, title, is_today, done, important, due_date, rolled_over, today_date, notes_html, project_id, created_at, completed_at, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
            title=excluded.title, is_today=excluded.is_today, done=excluded.done,
            important=excluded.important, due_date=excluded.due_date, rolled_over=excluded.rolled_over,
-           today_date=excluded.today_date, notes_html=excluded.notes_html,
+           today_date=excluded.today_date, notes_html=excluded.notes_html, project_id=excluded.project_id,
            completed_at=excluded.completed_at, sort_order=excluded.sort_order",
         params![
             todo.id, todo.title,
@@ -95,7 +91,8 @@ fn upsert_todo(state: State<'_, DbState>, todo: TodoItem) -> Result<(), String> 
             if todo.important { 1 } else { 0 },
             todo.due_date,
             if todo.rolled_over { 1 } else { 0 },
-            todo.today_date, todo.notes_html, todo.created_at, todo.completed_at, todo.sort_order
+            todo.today_date, todo.notes_html, todo.project_id,
+            todo.created_at, todo.completed_at, todo.sort_order
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -134,6 +131,8 @@ fn upsert_project(state: State<'_, DbState>, project: ProjectItem) -> Result<(),
 #[tauri::command]
 fn delete_project(state: State<'_, DbState>, id: String) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let _ = conn.execute("UPDATE events SET project_id = '' WHERE project_id = ?1", params![id]);
+    let _ = conn.execute("UPDATE todos SET project_id = '' WHERE project_id = ?1", params![id]);
     conn.execute("DELETE FROM projects WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -524,80 +523,6 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     }
 }
 
-fn load_ai_config_internal(state: &DbState) -> Result<AiConfig, String> {
-    let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let get_val = |k: &str, default: &str| -> String {
-        conn.query_row("SELECT value FROM kv_settings WHERE key=?1", params![k], |r| {
-            r.get::<_, String>(0)
-        })
-        .unwrap_or_else(|_| default.to_string())
-    };
-    Ok(AiConfig {
-        api_url: get_val("ai_api_url", "https://openrouter.ai/api/v1"),
-        api_key: read_api_key(&state.data_dir),
-        model: get_val("ai_model", "nvidia/nemotron-3-super-120b-a12b:free"),
-        tavily_api_key: read_tavily_key(&state.data_dir),
-        supports_vision: get_val("ai_supports_vision", "false") == "true",
-        enable_web_search: get_val("ai_enable_web_search", "true") == "true",
-        enable_local_query: get_val("ai_enable_local_query", "true") == "true",
-    })
-}
-
-#[tauri::command]
-fn get_ai_config(state: State<'_, DbState>) -> Result<AiConfig, String> {
-    load_ai_config_internal(&state)
-}
-
-#[tauri::command]
-fn save_ai_config(state: State<'_, DbState>, config: AiConfig) -> Result<(), String> {
-    // Store both API keys strictly in dedicated local secret files (excluded from ZIP backups & SQLite)
-    write_api_key(&state.data_dir, &config.api_key)?;
-    write_tavily_key(&state.data_dir, &config.tavily_api_key)?;
-
-    let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let pairs = [
-        ("ai_api_url", config.api_url.trim().to_string()),
-        ("ai_model", config.model.trim().to_string()),
-        (
-            "ai_supports_vision",
-            if config.supports_vision { "true" } else { "false" }.to_string(),
-        ),
-        (
-            "ai_enable_web_search",
-            if config.enable_web_search { "true" } else { "false" }.to_string(),
-        ),
-        (
-            "ai_enable_local_query",
-            if config.enable_local_query { "true" } else { "false" }.to_string(),
-        ),
-    ];
-    for (k, v) in pairs {
-        conn.execute(
-            "INSERT INTO kv_settings(key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![k, v],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn test_ai_connection(config: AiConfig) -> Result<AiTestResult, String> {
-    Ok(test_connection(&config).await)
-}
-
-#[tauri::command]
-async fn test_tavily_search(tavily_api_key: String) -> Result<AiTestResult, String> {
-    Ok(test_tavily_connection(&tavily_api_key).await)
-}
-
-#[tauri::command]
-async fn ai_chat(state: State<'_, DbState>, request: AiChatRequest) -> Result<AiChatResponse, String> {
-    let config = load_ai_config_internal(&state)?;
-    send_ai_chat(&config, &request).await
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -738,11 +663,6 @@ pub fn run() {
             set_always_on_top,
             get_autostart_enabled,
             set_autostart_enabled,
-            get_ai_config,
-            save_ai_config,
-            test_ai_connection,
-            test_tavily_search,
-            ai_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SideDesk");

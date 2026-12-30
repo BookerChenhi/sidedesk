@@ -21,8 +21,6 @@ import {
   deleteQuickItem,
   deleteTodo,
   editProjectUpdate,
-  fmtLocalDate,
-  getMondayOfDate,
   isTauri,
   loadAllData,
   nowStr,
@@ -48,7 +46,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { CalendarModule } from "./modules/CalendarModule";
 import { TodoModule } from "./modules/TodoModule";
 import { ProjectsModule } from "./modules/ProjectsModule";
-import { AiModule } from "./modules/AiModule";
+import { MemosModule } from "./modules/MemosModule";
 import { QuickModule } from "./modules/QuickModule";
 
 const WIDTH_PRESETS: Record<WidthPreset, { px: number; label: string; next: WidthPreset }> = {
@@ -162,11 +160,11 @@ export default function App() {
       rawMod === "calendar" ||
       rawMod === "todo" ||
       rawMod === "projects" ||
-      rawMod === "ai" ||
+      rawMod === "memos" ||
       rawMod === "quick"
         ? rawMod
-        : rawMod === "memos"
-        ? "ai"
+        : rawMod === "ai"
+        ? "memos"
         : "todo";
     const rawSort = s.projectSort || "manual";
     const savedSort =
@@ -483,6 +481,8 @@ export default function App() {
   const handleDeleteProject = async (id: string) => {
     await deleteProject(id);
     setProjects((prev) => prev.filter((x) => x.id !== id));
+    setEvents((prev) => prev.map((e) => (e.projectId === id ? { ...e, projectId: "" } : e)));
+    setTodos((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: "" } : t)));
   };
 
   const handleReorderProjects = async (ids: string[]) => {
@@ -503,31 +503,43 @@ export default function App() {
     await saveSetting("week1Anchors", JSON.stringify(next));
   };
 
-  const handleApplyAiSetting = async (patch: Record<string, unknown>) => {
-    if (typeof patch.themeId === "string" && patch.themeId.trim()) {
-      const id = patch.themeId.trim();
-      setThemeId(id);
-      setIsDark(applyPresetTheme(id));
-      await saveSetting("themeId", id);
-    }
-    if (typeof patch.alwaysOnTop === "boolean") {
-      setAlwaysOnTopState(patch.alwaysOnTop);
-      await setAlwaysOnTop(patch.alwaysOnTop);
-    }
-    if (typeof patch.clickOutsideCollapse === "boolean") {
-      setClickOutsideCollapse(patch.clickOutsideCollapse);
-      await saveSetting("clickOutsideCollapse", String(patch.clickOutsideCollapse));
-    }
-    if (
-      typeof patch.week1AnchorYear === "string" &&
-      typeof patch.week1AnchorDate === "string" &&
-      /^\d{4}$/.test(patch.week1AnchorYear.trim()) &&
-      /^\d{4}-\d{2}-\d{2}$/.test(patch.week1AnchorDate.trim())
-    ) {
-      const normalizedMon = fmtLocalDate(getMondayOfDate(patch.week1AnchorDate.trim()));
-      const next = { ...week1Anchors, [patch.week1AnchorYear.trim()]: normalizedMon };
-      await handleSaveWeek1Anchors(next);
-    }
+  const handleConvertMemoToTodo = async (memo: MemoItem) => {
+    const today = todayStr();
+    await handleSaveTodo({
+      id: uid("todo"),
+      title: memo.title || "来自备忘的待办",
+      isToday: true,
+      done: false,
+      important: false,
+      dueDate: today,
+      rolledOver: false,
+      todayDate: today,
+      notesHtml: memo.contentHtml,
+      projectId: "",
+      createdAt: nowStr(),
+      completedAt: null,
+      sortOrder: 0,
+    });
+    showToast("已将备忘转为今日待办 ✓");
+  };
+
+  const handleConvertMemoToEvent = async (memo: MemoItem) => {
+    const ts = nowStr();
+    await handleSaveEvent({
+      id: uid("ev"),
+      title: memo.title || "来自备忘的日程",
+      date: todayStr(),
+      startTime: "14:00",
+      endTime: "15:00",
+      location: "",
+      notesHtml: memo.contentHtml,
+      repeatRule: "none",
+      projectId: "",
+      done: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    showToast("已将备忘转为今日日程 ✓");
   };
 
   const handleAddProjectUpdate = async (
@@ -849,13 +861,19 @@ export default function App() {
               wideMode={wideMode}
               events={events}
               todos={todos}
+              projects={projects}
               autoRollover={autoRollover}
               onToggleAutoRollover={handleToggleAutoRollover}
               onSaveEvent={handleSaveEvent}
               onDeleteEvent={handleDeleteEvent}
               onSaveTodo={handleSaveTodo}
               onDeleteTodo={handleDeleteTodo}
+              onOpenProject={(pid) => {
+                setActiveProjectId(pid);
+                setActiveModule("projects");
+              }}
               onPreviewImage={(src, caption) => setLightbox({ src, caption })}
+              onBusyChange={setModuleBusy}
               onToast={showToast}
             />
           )}
@@ -865,6 +883,8 @@ export default function App() {
               wideMode={wideMode}
               widthPreset={widthPreset}
               projects={projects}
+              events={events}
+              todos={todos}
               projectSort={projectSort}
               activeProjectId={activeProjectId}
               onChangeSort={handleChangeProjectSort}
@@ -872,6 +892,8 @@ export default function App() {
               onSaveProject={handleSaveProject}
               onDeleteProject={handleDeleteProject}
               onReorderProjects={handleReorderProjects}
+              onSaveEvent={handleSaveEvent}
+              onSaveTodo={handleSaveTodo}
               onAddUpdate={handleAddProjectUpdate}
               onEditUpdate={handleEditProjectUpdate}
               onDeleteUpdate={handleDeleteProjectUpdate}
@@ -881,29 +903,14 @@ export default function App() {
             />
           )}
 
-          {activeModule === "ai" && (
-            <AiModule
-              events={events}
-              todos={todos}
-              projects={projects}
+          {activeModule === "memos" && (
+            <MemosModule
+              wideMode={wideMode}
               memos={memos}
-              quickItems={quickItems}
-              holidays={holidays}
-              week1Anchors={week1Anchors}
-              onSaveEvent={handleSaveEvent}
-              onDeleteEvent={handleDeleteEvent}
-              onSaveTodo={handleSaveTodo}
-              onDeleteTodo={handleDeleteTodo}
-              onSaveProject={handleSaveProject}
-              onDeleteProject={handleDeleteProject}
-              onAddProjectUpdate={handleAddProjectUpdate}
-              onEditProjectUpdate={handleEditProjectUpdate}
-              onDeleteProjectUpdate={handleDeleteProjectUpdate}
               onSaveMemo={handleSaveMemo}
               onDeleteMemo={handleDeleteMemo}
-              onSaveQuickItem={handleSaveQuickItem}
-              onDeleteQuickItem={handleDeleteQuickItem}
-              onApplyAiSetting={handleApplyAiSetting}
+              onConvertToTodo={handleConvertMemoToTodo}
+              onConvertToEvent={handleConvertMemoToEvent}
               onPreviewImage={(src, caption) => setLightbox({ src, caption })}
               onBusyChange={setModuleBusy}
               onToast={showToast}

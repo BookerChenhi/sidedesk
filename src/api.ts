@@ -1,8 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AiChatResponse,
-  AiConfig,
-  AiTestResult,
   AppSnapshot,
   CalendarEvent,
   DockMode,
@@ -18,6 +15,9 @@ export const isTauri = () =>
 
 const attachmentCache = new Map<string, string>();
 
+export const WEEKDAY_NAMES_SHORT = ["日", "一", "二", "三", "四", "五", "六"];
+export const WEEKDAY_NAMES_FULL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
 export function todayStr(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -25,8 +25,7 @@ export function todayStr(): string {
 }
 
 export function weekdayStr(): string {
-  const names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-  return names[new Date().getDay()];
+  return WEEKDAY_NAMES_FULL[new Date().getDay()];
 }
 
 export function nowStr(): string {
@@ -47,16 +46,85 @@ export function daysDiff(dateStr: string): number | null {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
+export function parseWeeklyRuleDays(rule: string, fallbackDate?: string): number[] {
+  if (rule.startsWith("weekly:")) {
+    const nums = rule
+      .slice("weekly:".length)
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    if (nums.length > 0) return Array.from(new Set(nums));
+  }
+  if (fallbackDate) {
+    const d = new Date(fallbackDate + "T00:00:00");
+    if (!Number.isNaN(d.getTime())) return [d.getDay()];
+  }
+  return [new Date().getDay()];
+}
+
+export function formatRepeatRule(rule: string, baseDate?: string): string {
+  if (!rule || rule === "none") return "";
+  if (rule === "daily") return "每天";
+  if (rule === "workdays") return "每个工作日";
+  if (rule === "monthly") {
+    if (baseDate && baseDate.length >= 10) {
+      return `每月${Number(baseDate.slice(8, 10))}日`;
+    }
+    return "每月";
+  }
+  if (rule === "yearly") {
+    if (baseDate && baseDate.length >= 10) {
+      return `每年${Number(baseDate.slice(5, 7))}月${Number(baseDate.slice(8, 10))}日`;
+    }
+    return "每年";
+  }
+  if (rule === "biweekly") {
+    if (baseDate) {
+      const d = new Date(baseDate + "T00:00:00");
+      if (!Number.isNaN(d.getTime())) return `隔周${WEEKDAY_NAMES_FULL[d.getDay()]}`;
+    }
+    return "每两周";
+  }
+  if (rule === "weekly" || rule.startsWith("weekly:")) {
+    const days = parseWeeklyRuleDays(rule, baseDate);
+    // Order Mon..Sun (1,2,3,4,5,6,0)
+    const order = [1, 2, 3, 4, 5, 6, 0];
+    const sorted = [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    if (sorted.length === 1) return `每${WEEKDAY_NAMES_FULL[sorted[0]]}`;
+    if (sorted.length === 5 && sorted.every((d, i) => d === i + 1)) return "每个工作日";
+    return `每周${sorted.map((d) => WEEKDAY_NAMES_SHORT[d]).join("、")}`;
+  }
+  return "";
+}
+
 export function eventMatchesDate(ev: CalendarEvent, dateStr: string): boolean {
+  if (!ev.date || !dateStr) return false;
   if (ev.date === dateStr) return true;
-  if (ev.repeatRule === "none" || dateStr < ev.date) return false;
+  const rule = ev.repeatRule || "none";
+  if (rule === "none" || dateStr < ev.date) return false;
   const base = new Date(ev.date + "T00:00:00");
   const cur = new Date(dateStr + "T00:00:00");
-  if (ev.repeatRule === "daily") return true;
-  if (ev.repeatRule === "weekly") return base.getDay() === cur.getDay();
-  if (ev.repeatRule === "monthly") return base.getDate() === cur.getDate();
-  if (ev.repeatRule === "yearly")
+  if (Number.isNaN(base.getTime()) || Number.isNaN(cur.getTime())) return false;
+
+  if (rule === "daily") return true;
+  if (rule === "workdays") {
+    const dow = cur.getDay();
+    return dow >= 1 && dow <= 5;
+  }
+  if (rule === "weekly") return base.getDay() === cur.getDay();
+  if (rule.startsWith("weekly:")) {
+    const allowed = parseWeeklyRuleDays(rule, ev.date);
+    return allowed.includes(cur.getDay());
+  }
+  if (rule === "biweekly") {
+    if (base.getDay() !== cur.getDay()) return false;
+    const diffDays = Math.round((cur.getTime() - base.getTime()) / 86400000);
+    return diffDays >= 0 && Math.floor(diffDays / 7) % 2 === 0;
+  }
+  if (rule === "monthly") return base.getDate() === cur.getDate();
+  if (rule === "yearly") {
     return base.getMonth() === cur.getMonth() && base.getDate() === cur.getDate();
+  }
   return false;
 }
 
@@ -345,50 +413,4 @@ export async function getAutostartEnabled(): Promise<boolean> {
 export async function setAutostartEnabled(enabled: boolean): Promise<void> {
   if (!isTauri()) return;
   await invoke("set_autostart_enabled", { enabled });
-}
-
-export async function getAiConfig(): Promise<AiConfig> {
-  if (!isTauri()) {
-    return {
-      apiUrl: "https://openrouter.ai/api/v1",
-      apiKey: "",
-      model: "nvidia/nemotron-3-super-120b-a12b:free",
-      tavilyApiKey: "",
-      supportsVision: true,
-      enableWebSearch: true,
-      enableLocalQuery: true,
-    };
-  }
-  return invoke<AiConfig>("get_ai_config");
-}
-
-export async function saveAiConfig(config: AiConfig): Promise<void> {
-  if (!isTauri()) return;
-  await invoke("save_ai_config", { config });
-}
-
-export async function testAiConnection(config: AiConfig): Promise<AiTestResult> {
-  if (!isTauri()) {
-    return { ok: false, latencyMs: 0, message: "浏览器预览模式不支持直接测试，请在桌面版运行" };
-  }
-  return invoke<AiTestResult>("test_ai_connection", { config });
-}
-
-export async function testTavilySearch(tavilyApiKey: string): Promise<AiTestResult> {
-  if (!isTauri()) {
-    return { ok: false, latencyMs: 0, message: "浏览器预览模式不支持直接测试，请在桌面版运行" };
-  }
-  return invoke<AiTestResult>("test_tavily_search", { tavilyApiKey });
-}
-
-export async function sendAiChat(request: {
-  prompt: string;
-  images: string[];
-  history: { role: string; content: string }[];
-  localContext: string;
-  useWebSearch: boolean;
-  todayDate: string;
-  weekday: string;
-}): Promise<AiChatResponse> {
-  return invoke<AiChatResponse>("ai_chat", { request });
 }
